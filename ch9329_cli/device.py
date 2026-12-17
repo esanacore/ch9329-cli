@@ -9,7 +9,7 @@ Safety rules enforced here, so no caller can skip them:
 
 import time
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 import serial
 
@@ -54,6 +54,7 @@ class Ch9329:
 
     def __init__(self, port: serial.Serial):
         self._port = port
+        self._modifiers = 0  # modifier keys held down by mouse_session
 
     def read_info(self) -> tuple[protocol.ChipInfo, bytes]:
         """Return the decoded chip info and the raw reply."""
@@ -97,32 +98,52 @@ class Ch9329:
             time.sleep(CLICK_HOLD_S)
 
     @contextmanager
-    def mouse_session(self) -> Iterator[Callable[[int, int, int, int], None]]:
-        """Yield ``set_mouse(x, y, buttons, wheel)``, which can hold buttons down.
+    def mouse_session(self) -> Iterator[Callable[[int, int, int, int, int], None]]:
+        """Yield ``set_mouse(x, y, buttons, wheel, modifiers)`` for live use.
 
-        Buttons may stay down from one call to the next, for dragging. Leaving
-        the block lets go of them, where the pointer last was. Positions are on
-        the chip's own 4096 x 4096 grid, which covers the target's screen.
+        Buttons may stay down from one call to the next, for dragging, and the
+        modifier keys stay down with them. With no button down, modifiers last
+        only for that one call. Leaving the block lets go of everything, where
+        the pointer last was. Positions are on the chip's own 4096 x 4096 grid,
+        which covers the target's screen.
         """
         grid = protocol.ABSOLUTE_RANGE
         position = (0, 0)
         held = False
 
-        def set_mouse(x: int, y: int, buttons: int, wheel: int) -> None:
+        def set_mouse(x: int, y: int, buttons: int, wheel: int, modifiers: int) -> None:
             nonlocal position, held
             report = protocol.absolute_mouse_report(x, y, grid, grid, buttons, wheel)
+            self._hold_modifiers(modifiers)
             position = (x, y)
             held = held or buttons != 0
             self._send_report(protocol.CMD_MOUSE_ABSOLUTE, report)
             held = buttons != 0
+            if not held:
+                self._hold_modifiers(0)
 
-        def released() -> bytes | None:
-            return (
-                protocol.absolute_mouse_report(*position, grid, grid) if held else None
-            )
+        def buttons_up() -> bytes | None:
+            if not held:
+                return None
+            return protocol.absolute_mouse_report(*position, grid, grid)
 
-        with self._released_after(protocol.CMD_MOUSE_ABSOLUTE, released):
+        def modifiers_up() -> bytes | None:
+            return protocol.keyboard_report() if self._modifiers else None
+
+        with (
+            self._released_after(protocol.CMD_KEYBOARD, modifiers_up),
+            self._released_after(protocol.CMD_MOUSE_ABSOLUTE, buttons_up),
+        ):
             yield set_mouse
+
+    def _hold_modifiers(self, modifiers: int) -> None:
+        """Change which modifier keys are down. Only for use in mouse_session."""
+        if modifiers != self._modifiers:
+            self._modifiers |= modifiers  # until confirmed, either may be down
+            self._send_report(
+                protocol.CMD_KEYBOARD, protocol.keyboard_report(modifiers)
+            )
+            self._modifiers = modifiers
 
     @contextmanager
     def _released_after(
@@ -150,6 +171,8 @@ class Ch9329:
         for _ in range(RELEASE_ATTEMPTS):
             try:
                 self._send_report(command, released)
+                if command == protocol.CMD_KEYBOARD:
+                    self._modifiers = 0  # this lets go of every key
                 break
             except KeyboardInterrupt as error:
                 interrupt = error  # finish releasing, then honour Ctrl+C
@@ -164,11 +187,12 @@ class Ch9329:
             raise interrupt
 
     def _write_and_drain(self, command: int, report: bytes) -> None:
-        try:
+        # The confirmed release that follows will report a dead port. The wait
+        # must happen even if the write fails, so each has its own guard.
+        with suppress(serial.SerialException):
             self._port.write(protocol.build_frame(command, report))
+        with suppress(serial.SerialException):
             self._port.read(protocol.MAX_DATA_LENGTH)
-        except serial.SerialException:
-            pass  # the confirmed release that follows will report a dead port
 
     def _send_report(self, command: int, report: bytes) -> None:
         data, raw = self._exchange(command, report)

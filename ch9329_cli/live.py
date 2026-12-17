@@ -4,8 +4,9 @@ Each key is sent as a quick press and release, never held down. Windows can
 take the focus away at any moment (Alt+Tab, Win+L), and the window would then
 never hear that a key was let go.
 
-Mouse buttons do have to be held, for dragging. They are let go when the focus
-is lost, when Windows says no button is down any more, and when live mode ends.
+Mouse buttons do have to be held, for dragging, and Shift, Ctrl and Alt with
+them. They are let go when the focus is lost, when Windows says no button is
+down any more, and when live mode ends.
 """
 
 import signal
@@ -26,7 +27,7 @@ TK_SHIFT = 0x0001
 TK_ALT = 0x20000
 TK_MODIFIERS = {TK_SHIFT: SHIFT, 0x0004: CTRL, TK_ALT: ALT}
 
-# Shift, Ctrl, Alt, and the Windows keys: sent only together with another key.
+# Shift, Ctrl, Alt, and the Windows keys. Pressed alone, they send nothing.
 MODIFIER_KEYS = {0x10, 0x11, 0x12, 0x5B, 0x5C, *range(0xA0, 0xA6)}
 
 # Caps Lock, Num Lock, Scroll Lock: each extra press would flip them again.
@@ -65,12 +66,13 @@ class SameComputerError(Ch9329Error):
 
 @dataclass(frozen=True)
 class MouseState:
-    """Where the pointer is, which buttons are down, and any scrolling."""
+    """Where the pointer is, what is held down with it, and any scrolling."""
 
     x: int
     y: int
     buttons: int = 0
     wheel: int = 0
+    modifiers: int = 0
     button_changed: bool = False
 
 
@@ -90,7 +92,9 @@ def _merged(waiting: Action, new: Action) -> MouseState | None:
         return None
     if waiting.wheel == 0:
         return new
-    if (waiting.x, waiting.y) != (new.x, new.y):
+    if new == MouseState(waiting.x, waiting.y):
+        return waiting  # the pointer is already there, so this adds nothing
+    if replace(waiting, wheel=0) != replace(new, wheel=0):
         return None
     total = waiting.wheel + new.wheel
     return replace(new, wheel=max(-MAX_WHEEL_STEP, min(MAX_WHEEL_STEP, total)))
@@ -148,7 +152,13 @@ class LiveSender:
             with self._chip.mouse_session() as set_mouse:
                 while (action := self._next()) is not None:
                     if isinstance(action, MouseState):
-                        set_mouse(action.x, action.y, action.buttons, action.wheel)
+                        set_mouse(
+                            action.x,
+                            action.y,
+                            action.buttons,
+                            action.wheel,
+                            action.modifiers,
+                        )
                     else:
                         modifiers, key = action
                         self._chip.press_keys(modifiers, (key,))
@@ -165,6 +175,11 @@ class LiveSender:
                 return None
             self._sending = self._waiting.popleft()
             return self._sending
+
+
+def _modifiers(tk_state: int) -> int:
+    """Return the chip's modifier bits for the state of a Tk event."""
+    return sum(chip for tk, chip in TK_MODIFIERS.items() if tk_state & tk)
 
 
 class LiveKeyboard:
@@ -186,11 +201,7 @@ class LiveKeyboard:
         # cannot keep up with means a held Backspace stops when you let go.
         if repeat and (virtual_key in LOCK_KEYS or self._sender.typing):
             return True
-        modifiers = 0
-        for tk_bit, modifier in TK_MODIFIERS.items():
-            if tk_state & tk_bit:
-                modifiers |= modifier
-        self._sender.send((modifiers, VIRTUAL_KEYS[virtual_key]))
+        self._sender.send((_modifiers(tk_state), VIRTUAL_KEYS[virtual_key]))
         return True
 
     def key_up(self, virtual_key: int) -> None:
@@ -207,6 +218,9 @@ class LiveMouse:
 
     The pad stands for the target's whole screen, whatever its size. Nothing is
     sent unless the window has the focus.
+
+    Shift, Ctrl and Alt go along with buttons and scrolling, not with plain
+    movement, so they are never held on the target for longer than needed.
     """
 
     def __init__(self, sender: LiveSender):
@@ -215,6 +229,7 @@ class LiveMouse:
         self._live_since = 0.0
         self._position = (0, 0)
         self._buttons = 0
+        self._modifiers = 0  # sent along with the buttons
         self._wheel = 0  # scrolling that does not add up to a notch yet
 
     @property
@@ -231,29 +246,40 @@ class LiveMouse:
         if not live:
             self.release()
 
-    def move(self, x: int, y: int, width: int, height: int) -> None:
+    def move(self, x: int, y: int, width: int, height: int, tk_state: int = 0) -> None:
         """Follow the pointer to a pixel on a pad of the given size."""
         if not self._live:
             return
         self._position = (_to_grid(x, width), _to_grid(y, height))
-        self._sender.send(MouseState(*self._position, self._buttons))
+        self._modifiers = _modifiers(tk_state) if self.holding else 0
+        self._sender.send(
+            MouseState(*self._position, self._buttons, modifiers=self._modifiers)
+        )
 
-    def button_down(self, tk_button: int) -> None:
+    def button_down(self, tk_button: int, tk_state: int = 0) -> None:
         """Press a button where the pointer is."""
         # The click that brings the window to the front is not for the target.
         just_activated = time.monotonic() - self._live_since < ACTIVATION_S
         if self._live and not just_activated:
-            self._set_buttons(self._buttons | TK_BUTTONS.get(tk_button, 0))
+            self._set_buttons(
+                self._buttons | TK_BUTTONS.get(tk_button, 0), _modifiers(tk_state)
+            )
 
-    def button_up(self, tk_button: int) -> None:
+    def button_up(self, tk_button: int, tk_state: int = 0) -> None:
         """Let go of a button, if its press was sent."""
-        self._set_buttons(self._buttons & ~TK_BUTTONS.get(tk_button, 0))
+        self._set_buttons(
+            self._buttons & ~TK_BUTTONS.get(tk_button, 0), _modifiers(tk_state)
+        )
 
     def release(self) -> None:
-        """Let go of every button."""
-        self._set_buttons(0)
+        """Let go of every button, then of any modifiers held with them.
 
-    def scroll(self, delta: int) -> None:
+        In that order, because letting go of Ctrl first would turn a copy into
+        a move.
+        """
+        self._set_buttons(0, self._modifiers)
+
+    def scroll(self, delta: int, tk_state: int = 0) -> None:
         """Scroll by a Windows wheel amount. Positive is up."""
         if not self._live:
             return
@@ -262,12 +288,24 @@ class LiveMouse:
         self._wheel -= notches * WHEEL_NOTCH
         if notches:
             notches = max(-MAX_WHEEL_STEP, min(MAX_WHEEL_STEP, notches))
-            self._sender.send(MouseState(*self._position, self._buttons, notches))
+            self._sender.send(
+                MouseState(
+                    *self._position, self._buttons, notches, _modifiers(tk_state)
+                )
+            )
 
-    def _set_buttons(self, buttons: int) -> None:
+    def _set_buttons(self, buttons: int, modifiers: int) -> None:
         if buttons != self._buttons:
             self._buttons = buttons
-            self._sender.send(MouseState(*self._position, buttons, button_changed=True))
+            self._modifiers = modifiers
+            self._sender.send(
+                MouseState(
+                    *self._position,
+                    buttons,
+                    modifiers=modifiers,
+                    button_changed=True,
+                )
+            )
 
 
 def _to_grid(pixel: int, size: int) -> int:
@@ -383,27 +421,31 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
 
     def follow(event: tk.Event) -> None:
         check_focus()
-        mouse.move(event.x, event.y, pad.winfo_width(), pad.winfo_height())
+        size = pad.winfo_width(), pad.winfo_height()
+        mouse.move(event.x, event.y, *size, event.state)
 
     def on_button_down(event: tk.Event) -> None:
         follow(event)
-        mouse.button_down(event.num)
+        mouse.button_down(event.num, event.state)
 
     def on_button_up(event: tk.Event) -> None:
         follow(event)
-        mouse.button_up(event.num)
+        mouse.button_up(event.num, event.state)
 
     def on_wheel(event: tk.Event) -> None:
-        # Tk reports sideways scrolling as Shift + wheel. The chip has none.
-        if not event.state & TK_SHIFT:
+        # Tk reports sideways scrolling as Shift + wheel too. The chip has none.
+        shift = event.state & TK_SHIFT
+        if not shift or windows.is_shift_down():
             follow(event)
-            mouse.scroll(event.delta)
+            mouse.scroll(event.delta, event.state)
 
     def on_touchpad_scroll(event: tk.Event) -> None:
         # Tk packs two signed 16-bit amounts together. The low one is vertical.
         follow(event)
         vertical = event.delta & 0xFFFF
-        mouse.scroll(vertical - 0x10000 if vertical & 0x8000 else vertical)
+        if vertical & 0x8000:
+            vertical -= 0x10000
+        mouse.scroll(vertical, event.state)
 
     def on_error(kind, error, traceback) -> None:
         # Tk would only print an error from a handler. Stop and report it.

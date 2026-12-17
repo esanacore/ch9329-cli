@@ -20,11 +20,19 @@ in the window, with a key to free it, and would drift.
 loses focus, when Windows says no button is physically down, and when live mode
 ends for any reason. The last one is enforced in `device.py`, not in the window.
 
+**Shift, Ctrl and Alt are held only along with a mouse button**, or for a single
+scroll step. Ctrl+click needs the key down before the click and up after it, which
+tapping cannot do. Plain movement never holds them. They are let go right
+after the button, in the same four cases. Letting go of Ctrl first would turn a
+copy into a move.
+
 **Waiting movements are replaced by the newest one.** A mouse reports far more often
 than 9600 baud can carry. Clicks are never merged.
 
 ## Consequences
 
+- Each scroll step with Shift is a separate Shift press on the target. Windows
+  offers Sticky Keys after five, so this may need to change. Not tested yet.
 - The target's screen size is not needed, but a small pad gives coarse steps.
 - If the target has several screens, only one can be reached.
 - Programs that need relative movement, such as many games, will not work.

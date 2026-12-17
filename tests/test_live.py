@@ -4,6 +4,7 @@ import signal
 import sys
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -314,7 +315,7 @@ class FakeTk:
     def fire(self, name, **event):
         """Run a handler the way Tk does, passing errors to the error hook."""
         try:
-            return self.handlers[name](SimpleNamespace(**event))
+            return self.handlers[name](SimpleNamespace(**{"state": 0, **event}))
         except Exception as error:
             self.report_callback_exception(type(error), error, None)
 
@@ -337,6 +338,7 @@ def show(monkeypatch, sender):
 
     button_down = [True]
     monkeypatch.setattr(live.windows, "is_mouse_button_down", lambda: button_down[0])
+    monkeypatch.setattr(live.windows, "is_shift_down", lambda: False)
     monkeypatch.setattr(live, "ACTIVATION_S", 0)
 
     def run(script, should_stop=lambda: False):
@@ -554,6 +556,10 @@ DRAG = MouseState(2, 2, 1)
         (UP, DOWN, MouseState(1, 1)),
         (UP, MOVE, UP),
         (UP, FURTHER, None),
+        (UP, replace(UP, modifiers=CTRL), None),
+        (replace(UP, modifiers=CTRL), MOVE, replace(UP, modifiers=CTRL)),
+        (replace(UP, modifiers=CTRL), FURTHER, None),
+        (DRAG, replace(DRAG, modifiers=CTRL), replace(DRAG, modifiers=CTRL)),
         (MOVE, PRESS, None),
         (PRESS, DRAG, None),
         ((0, A), MOVE, None),
@@ -616,21 +622,29 @@ def test_a_key_error_during_a_drag_lets_go_of_the_button():
 
 def test_window_passes_on_mouse_events(show, sender):
     def script(tk):
-        tk.fire("pad <Motion>", x=100, y=0)
-        tk.fire("pad <ButtonPress>", x=100, y=0, num=3)
-        tk.fire("pad <ButtonRelease>", x=100, y=50, num=3)
-        end = {"x": 100, "y": 50, "state": 0}
-        tk.fire("pad <MouseWheel>", delta=-120, **end)
-        tk.fire("pad <TouchpadScroll>", delta=(5 << 16) | (-120 & 0xFFFF), **end)
-        tk.fire("pad <TouchpadScroll>", delta=120, **end)
+        ctrl = 0x0004
+        end = {"x": 100, "y": 50}
+        tk.fire("pad <Motion>", x=100, y=0, state=ctrl)
+        tk.fire("pad <ButtonPress>", x=100, y=0, num=3, state=ctrl)
+        tk.fire("pad <ButtonRelease>", **end, num=3, state=ctrl)
+        tk.fire("pad <MouseWheel>", **end, delta=-120, state=ctrl)
+        sideways = 5 << 16
+        down = -120 & 0xFFFF
+        tk.fire("pad <TouchpadScroll>", **end, delta=sideways | down, state=ctrl)
+        tk.fire("pad <TouchpadScroll>", **end, delta=120)
 
     show(script)
     corner = (4095, 4095)
     assert [state for state in sender.strokes if state.button_changed] == [
-        MouseState(4095, 0, 2, button_changed=True),
-        MouseState(*corner, 0, button_changed=True),
+        MouseState(4095, 0, 2, modifiers=CTRL, button_changed=True),
+        MouseState(*corner, 0, modifiers=CTRL, button_changed=True),
     ]
-    assert [state.wheel for state in sender.strokes if state.wheel] == [-1, -1, 1]
+    scrolls = [state for state in sender.strokes if state.wheel]
+    assert [(state.wheel, state.modifiers) for state in scrolls] == [
+        (-1, CTRL),
+        (-1, CTRL),
+        (1, 0),
+    ]
 
 
 def test_window_lets_go_when_no_button_is_physically_down(show, sender):
@@ -660,7 +674,7 @@ def test_hovering_over_the_window_without_focus_sends_nothing(show, sender):
     def script(tk):
         tk.foreground[0] = False
         tk.fire("pad <Motion>", x=5, y=5)
-        tk.fire("pad <MouseWheel>", x=5, y=5, delta=120, state=0)
+        tk.fire("pad <MouseWheel>", x=5, y=5, delta=120)
 
     show(script)
     assert sender.strokes == []
@@ -675,8 +689,8 @@ def test_older_tk_has_no_touchpad_event(show, monkeypatch):
 @pytest.mark.parametrize(
     ("name", "details"),
     [
-        ("<MouseWheel>", {"delta": 120, "state": 0}),
-        ("<TouchpadScroll>", {"delta": 120, "state": 0}),
+        ("<MouseWheel>", {"delta": 120}),
+        ("<TouchpadScroll>", {"delta": 120}),
         ("<ButtonPress>", {"num": 1}),
     ],
 )
@@ -703,6 +717,15 @@ def test_the_pointer_is_followed_as_soon_as_it_enters_the_pad(show, sender):
 def test_sideways_scrolling_is_not_sent_as_vertical(show, sender):
     show(lambda tk: tk.fire("pad <MouseWheel>", x=0, y=0, delta=120, state=0x0001))
     assert sender.strokes == []
+
+
+def test_scrolling_with_shift_held_is_sent(show, sender, monkeypatch):
+    def script(tk):
+        monkeypatch.setattr(live.windows, "is_shift_down", lambda: True)
+        tk.fire("pad <MouseWheel>", x=0, y=0, delta=120, state=0x0001)
+
+    show(script)
+    assert sender.strokes[-1] == MouseState(0, 0, wheel=1, modifiers=SHIFT)
 
 
 def test_scrolling_during_a_drag_keeps_the_button_down(sender, mouse):
@@ -766,3 +789,90 @@ def test_a_waiting_mouse_action_alone_is_not_typing():
     assert sender.typing
     finish.set()
     sender.close()
+
+
+def test_modifiers_go_with_buttons_but_not_with_plain_movement(sender, mouse):
+    ctrl, shift = 0x0004, 0x0001
+    mouse.move(0, 0, *PAD, ctrl)
+    mouse.button_down(1, ctrl)
+    mouse.move(0, 0, *PAD, ctrl | shift)
+    mouse.button_up(1, shift)
+    mouse.move(0, 0, *PAD, shift)
+    sent = [state.modifiers for state in sender.strokes]
+    assert sent == [0, CTRL, CTRL | SHIFT, SHIFT, 0]
+
+
+@pytest.mark.parametrize("last_state", [0x0004, 0])
+def test_losing_focus_lets_go_of_the_button_before_the_modifier(
+    sender, mouse, last_state
+):
+    mouse.button_down(1, 0x0004)
+    mouse.move(0, 0, *PAD, last_state)
+    mouse.set_live(False)
+    modifiers = CTRL if last_state else 0
+    assert sender.strokes[-1] == MouseState(
+        0, 0, modifiers=modifiers, button_changed=True
+    )
+
+
+def test_ctrl_click_reaches_the_board_in_order():
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send(MouseState(0, 0, 1, modifiers=CTRL, button_changed=True))
+    sender.send(MouseState(0, 0, 0, modifiers=CTRL, button_changed=True))
+    wait_until_sent(sender)
+    sender.close()
+    held = [(raw[3], raw[5] if raw[3] == 0x02 else raw[6]) for raw in fake.injected]
+    assert held == [(2, CTRL), (4, 1), (4, 0), (2, 0)]
+
+
+@pytest.mark.parametrize("ending", ["focus lost", "button-up missed"])
+def test_a_ctrl_drag_ends_with_ctrl_still_down(show, sender, ending):
+    """Otherwise a copy on the target would turn into a move."""
+
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=1, state=0x0004)
+        tk.fire("pad <Motion>", x=100, y=50, state=0x0004)
+        if ending == "focus lost":
+            tk.fire("<FocusOut>")
+        else:
+            tk.button_down[0] = False
+            tk.tick()
+
+    show(script)
+    assert sender.strokes[-1] == MouseState(
+        4095, 4095, modifiers=CTRL, button_changed=True
+    )
+
+
+def test_fast_ctrl_scrolling_does_not_build_up_a_queue(show, monkeypatch, sender):
+    started, finish = threading.Event(), threading.Event()
+
+    class SlowChip(FakeChip):
+        def write(self, raw):
+            started.set()
+            finish.wait(5)
+            super().write(raw)
+
+    fake = SlowChip()
+    real_sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send = real_sender.send
+
+    def script(tk):
+        tk.fire("pad <Motion>", x=100, y=50)
+        assert started.wait(5)
+        for _ in range(50):
+            tk.fire("pad <MouseWheel>", x=100, y=50, delta=120, state=0x0004)
+
+    show(script)
+    finish.set()
+    wait_until_sent(real_sender)
+    real_sender.close()
+    assert len(fake.injected) <= 5
+    assert sum(raw[11] for raw in fake.injected if raw[3] == 0x04) == 50
+
+
+def test_losing_focus_before_any_drag_movement_keeps_the_order(sender, mouse):
+    mouse.button_down(1, 0x0004)
+    mouse.set_live(False)
+    assert sender.strokes[-1] == MouseState(0, 0, modifiers=CTRL, button_changed=True)

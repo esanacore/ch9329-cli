@@ -69,6 +69,17 @@ def test_any_mouse_button_held_down_is_noticed(monkeypatch, states, down):
     assert windows.is_mouse_button_down() is down
 
 
+@pytest.mark.parametrize(
+    ("states", "down"), [({}, False), ({0x10: -32768}, True), ({0x01: -32768}, False)]
+)
+def test_shift_held_down_is_noticed(monkeypatch, states, down):
+    class User32:
+        GetAsyncKeyState = Function(lambda key: states.get(key, 0))
+
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args: User32, raising=False)
+    assert windows.is_shift_down() is down
+
+
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 
 

@@ -149,16 +149,16 @@ def drag_report(buttons, x):
 
 def test_mouse_session_holds_a_button_between_calls(fake):
     with Ch9329(fake).mouse_session() as set_mouse:
-        set_mouse(1, 0, 1, 0)
-        set_mouse(2, 0, 1, 0)
-        set_mouse(3, 0, 0, 0)
+        set_mouse(1, 0, 1, 0, 0)
+        set_mouse(2, 0, 1, 0, 0)
+        set_mouse(3, 0, 0, 0, 0)
     assert fake.sent == [drag_report(1, 1), drag_report(1, 2), drag_report(0, 3)]
 
 
 def test_leaving_a_mouse_session_lets_go_where_the_pointer_is(fake):
     with Ch9329(fake).mouse_session() as set_mouse:
-        set_mouse(1, 0, 1, 0)
-        set_mouse(2, 0, 1, 0)
+        set_mouse(1, 0, 1, 0, 0)
+        set_mouse(2, 0, 1, 0, 0)
     assert fake.sent[-1] == drag_report(0, 2)
 
 
@@ -166,9 +166,9 @@ def test_leaving_a_mouse_session_lets_go_where_the_pointer_is(fake):
 def test_mouse_session_lets_go_after_an_error(fake, failing_call):
     fake.script = [None] * failing_call + [b""]
     with pytest.raises(NoReplyError), Ch9329(fake).mouse_session() as set_mouse:
-        set_mouse(1, 0, 1, 0)
-        set_mouse(2, 0, 1, 0)
-        set_mouse(3, 0, 0, 0)
+        set_mouse(1, 0, 1, 0, 0)
+        set_mouse(2, 0, 1, 0, 0)
+        set_mouse(3, 0, 0, 0, 0)
     at = failing_call + 1
     assert fake.sent[failing_call + 1 :] == [drag_report(0, at)] * 2
 
@@ -176,4 +176,104 @@ def test_mouse_session_lets_go_after_an_error(fake, failing_call):
 def test_an_unconfirmed_button_release_is_reported(fake):
     fake.script = [None, b"", b"", b""]
     with pytest.raises(ReleaseError), Ch9329(fake).mouse_session() as set_mouse:
-        set_mouse(1, 0, 1, 0)
+        set_mouse(1, 0, 1, 0, 0)
+
+
+def held_keys(modifiers):
+    return frame(0x02, bytes([modifiers]) + bytes(7))
+
+
+def test_a_modifier_is_held_around_a_click(fake):
+    with Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0, 0x01)
+        set_mouse(2, 0, 1, 0, 0x01)
+        set_mouse(2, 0, 0, 0, 0x01)
+        set_mouse(3, 0, 0, 0, 0)
+    assert fake.sent == [
+        held_keys(0x01),
+        drag_report(1, 1),
+        drag_report(1, 2),
+        drag_report(0, 2),
+        held_keys(0),
+        drag_report(0, 3),
+    ]
+
+
+def test_a_modifier_can_change_during_a_drag(fake):
+    with Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0, 0)
+        set_mouse(2, 0, 1, 0, 0x01)
+        set_mouse(3, 0, 0, 0, 0)
+    assert [raw for raw in fake.sent if raw[3] == 0x02] == [held_keys(1), held_keys(0)]
+    assert fake.sent.index(held_keys(0)) < fake.sent.index(drag_report(0, 3))
+
+
+def test_a_modifier_is_let_go_after_one_scroll(fake):
+    with Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 0, 1, 0x01)
+        assert fake.sent[0] == held_keys(0x01)
+        assert fake.sent[-1] == held_keys(0)
+        assert len(fake.sent) == 3
+
+
+def test_leaving_a_mouse_session_lets_go_of_button_then_modifier(fake):
+    with Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0, 0x03)
+    assert fake.sent[-2:] == [drag_report(0, 1), held_keys(0)]
+
+
+def test_a_key_tapped_during_a_drag_does_not_lose_the_modifier(fake):
+    chip = Ch9329(fake)
+    with chip.mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0, 0x01)
+        chip.press_keys(0x01, (0x04,))  # its release lets go of Ctrl as well
+        del fake.sent[:]
+        set_mouse(2, 0, 1, 0, 0x01)
+        assert fake.sent == [held_keys(0x01), drag_report(1, 2)]
+
+
+@pytest.mark.parametrize("failing_call", range(5))
+def test_modifier_and_button_are_let_go_after_an_error(fake, failing_call):
+    fake.script = [None] * failing_call + [b""]
+    with pytest.raises(NoReplyError), Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0, 0x01)
+        set_mouse(2, 0, 1, 0, 0x03)
+        set_mouse(3, 0, 0, 0, 0x03)
+    keys = [raw for raw in fake.sent if raw[3] == 0x02]
+    buttons = [raw[6] for raw in fake.sent if raw[3] == 0x04]
+    assert keys[-1] == held_keys(0)
+    assert not buttons or buttons[-1] == 0
+
+
+def test_a_modifier_is_let_go_even_if_the_button_release_fails(fake):
+    fake.script = [None, None, b"", b"", b""]
+    with pytest.raises(ReleaseError), Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0, 0x01)
+    assert fake.sent[-1] == held_keys(0)
+
+
+def test_the_line_goes_quiet_even_if_the_immediate_release_cannot_be_written(fake):
+    # The press is answered late, the immediate release cannot be written, and
+    # the confirmed releases are lost. The late answer must not count for them.
+    fake.script = [b"", serial.SerialException("busy"), b"", b"", b""]
+    reads = []
+    read = fake.read
+
+    def recording_read(size):
+        reads.append(len(fake.sent))
+        return read(size)
+
+    fake.read = recording_read
+    with pytest.raises(ReleaseError):
+        Ch9329(fake).press_keys(0, (0x04,))
+    assert reads[:2] == [1, 2]  # one read for the press, one to drain the line
+
+
+def test_a_second_mouse_session_holds_the_modifier_again(fake):
+    chip = Ch9329(fake)
+    for _ in range(2):
+        del fake.sent[:]
+        with chip.mouse_session() as set_mouse:
+            set_mouse(1, 0, 1, 0, 0x01)
+        assert fake.sent[0] == held_keys(0x01)
+        assert fake.sent[-1] == held_keys(0)

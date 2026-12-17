@@ -36,9 +36,18 @@ def is_foreground(window: int) -> bool:
 
 def is_mouse_button_down() -> bool:
     """Whether the left, right or middle mouse button is physically down."""
+    return _any_down(0x01, 0x02, 0x04)
+
+
+def is_shift_down() -> bool:
+    """Whether a Shift key is physically down."""
+    return _any_down(0x10)
+
+
+def _any_down(*virtual_keys: int) -> bool:
     get_state = ctypes.WinDLL("user32").GetAsyncKeyState
     get_state.restype = wintypes.SHORT
-    return any(get_state(button) < 0 for button in (0x01, 0x02, 0x04))
+    return any(get_state(key) < 0 for key in virtual_keys)
 
 
 def disable_input_methods() -> None:

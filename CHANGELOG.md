@@ -11,5 +11,5 @@
 - Tests against a simulated chip, README, findings, and ADR 0001.
 - MIT license.
 - `live`: pass typing and mouse use to the other computer (Windows), with a button
-  for Ctrl+Alt+Delete.
+  for Ctrl+Alt+Delete. Shift, Ctrl and Alt work with clicks, drags and scrolling.
 - Board photos, and the jumper pin layout in the README.

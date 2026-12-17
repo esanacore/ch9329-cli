@@ -163,8 +163,11 @@ this one to carry on. Close it, or press Alt+F4, to stop.
   and Print Screen. Close live mode and use, for example,
   `ch9329 --port COM5 key win+r` for those.
 - **Keys are tapped, not held.** Holding a key repeats it, but games and shortcuts
-  that need a key kept down will not work. Nor will Shift, Ctrl or Alt alone, or
-  together with a click.
+  that need a key kept down will not work. Nor will Shift, Ctrl or Alt alone.
+- **Shift, Ctrl and Alt do work with clicking, dragging and scrolling.** The target
+  sees them held until you let go of the button. For scrolling, they are pressed
+  again for every step, so Shift + scroll may bring up the Sticky Keys prompt on a
+  Windows target.
 - **The mouse covers one screen**, probably the main one if the target has several.
   Sideways scrolling is not passed on.
 - Both computers need a US layout. Letter case follows the target's Caps Lock.
