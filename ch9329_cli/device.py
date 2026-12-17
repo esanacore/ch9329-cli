@@ -66,6 +66,8 @@ class Ch9329:
         # bytes of every reply that made no sense.
         self.may_be_down: set[int] = set()
         self.strange_replies: list[bytes] = []
+        # Told the command and how it went, never which key or text was sent.
+        self.on_outcome: Callable[[int, str], None] = lambda command, outcome: None
 
     def read_info(self) -> tuple[protocol.ChipInfo, bytes]:
         """Return the decoded chip info and the raw reply."""
@@ -246,10 +248,23 @@ class Ch9329:
         """Send one command and return (reply data, raw reply)."""
         if command not in ALLOWED_COMMANDS:
             raise ValueError(f"command 0x{command:02X} is not allowed by this tool")
-        self._port.reset_input_buffer()
-        self._port.write(protocol.build_frame(command, data))
-        raw = self._read_reply()
-        return protocol.parse_reply(command, raw), raw
+        try:
+            self._port.reset_input_buffer()
+            self._port.write(protocol.build_frame(command, data))
+            raw = self._read_reply()
+            reply = protocol.parse_reply(command, raw)
+        except ProtocolError:
+            # No details: a strange reply can be an echo of the key just sent.
+            self.on_outcome(command, "ProtocolError: strange reply")
+            raise
+        except Exception as error:
+            self.on_outcome(command, f"{type(error).__name__}: {error}")
+            raise
+        if command == protocol.CMD_GET_INFO or len(reply) == 1:
+            self.on_outcome(command, f"answered {reply.hex(' ').upper()}")
+        else:
+            self.on_outcome(command, f"answered {len(reply)} bytes")
+        return reply, raw
 
     def _read_reply(self) -> bytes:
         raw = self._port.read(protocol.PREFIX_LENGTH)

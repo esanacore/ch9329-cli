@@ -13,5 +13,6 @@
 - `live`: pass typing and mouse use to the other computer (Windows), with buttons
   for the keys Windows keeps for itself. Shift, Ctrl and Alt work with clicks,
   drags and scrolling.
-- `live`: type the clipboard, and wait for a target that restarts.
+- `live`: type the clipboard, wait for a target that restarts, and show its Caps Lock.
+- `live --log`: note when the board starts to answer differently, without any keys.
 - Board photos, and the jumper pin layout in the README.

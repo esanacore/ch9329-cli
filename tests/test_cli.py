@@ -1,5 +1,8 @@
 """End-to-end CLI tests against the simulated chip."""
 
+import threading
+from pathlib import Path
+
 import pytest
 import serial
 
@@ -272,3 +275,143 @@ def test_garbage_then_a_dead_adapter_shows_both(fake, monkeypatch, capsys):
     assert run("key", "a", "--yes", "--delay", "0") == 1
     shown = capsys.readouterr().err
     assert "stuck" in shown and b"garbage!!".hex(" ").upper() in shown
+
+
+def logged(log):
+    """The (command, outcome) pairs in a log, without the times."""
+    return [tuple(line.split("  ")[1:]) for line in log.read_text().splitlines()]
+
+
+def test_the_log_shows_each_change_once(fake, live_mode, monkeypatch, tmp_path):
+    log = tmp_path / "board.log"
+    log.write_text("time  command 02  an earlier run\n")
+
+    def window(chip, board_is_here):
+        for _ in range(3):
+            chip.press_keys(0x02, (0x0B,))
+        fake.script = [None, frame(0xC2, b"\xe6")]  # the second one is the release
+        chip.press_keys(0x02, (0x0B,))
+        fake.script = [None, b""]
+        chip.press_keys(0x02, (0x0B,))
+
+    monkeypatch.setattr(cli, "run_live", window)
+    assert run("live", "--log", str(log)) == 0
+    outcomes = [outcome for command, outcome in logged(log) if command == "command 02"]
+    assert outcomes == [
+        "an earlier run",
+        "answered 00",
+        "ChipError: chip rejected command 02: "
+        "frame was fine but the command failed (0xE6)",
+        "answered 00",
+        "NoReplyError: no reply from the board",
+        "answered 00",
+    ]
+    assert ("command 01", "answered 38 01 00 00 00 00 00 00") in logged(log)
+
+
+KEY = bytes([0x02, 0, 0x0B, 0, 0, 0, 0, 0])  # Shift+H
+PLACE = bytes([0x02, 0, 0xD2, 0x04, 0x09, 0x03, 0])  # (1234, 777)
+
+
+@pytest.mark.parametrize(
+    ("command", "report", "reply", "outcome"),
+    [
+        (0x02, KEY, None, "answered 00"),
+        (0x02, KEY, frame(0x02, KEY), "ProtocolError: strange reply"),
+        (0x02, KEY, frame(0x82, KEY), "answered 8 bytes"),
+        (0x02, KEY, frame(0x02, KEY)[:-1] + b"\x18", "ProtocolError: strange reply"),
+        (0x04, PLACE, None, "answered 00"),
+        (0x04, PLACE, frame(0x04, PLACE), "ProtocolError: strange reply"),
+        (0x04, PLACE, frame(0x84, PLACE), "answered 7 bytes"),
+    ],
+)
+def test_the_log_never_holds_what_was_sent(
+    fake, live_mode, monkeypatch, tmp_path, command, report, reply, outcome
+):
+    log = tmp_path / "board.log"
+
+    def window(chip, board_is_here):
+        fake.script = [reply]
+        chip._send_report(command, report)
+
+    monkeypatch.setattr(cli, "run_live", window)
+    run("live", "--log", str(log))
+    assert logged(log)[-1] == (f"command {command:02X}", outcome)
+
+
+def test_a_slow_or_broken_log_does_not_hold_a_key_down(
+    fake, live_mode, monkeypatch, tmp_path
+):
+    log = tmp_path / "board.log"
+    finish = threading.Event()
+    real_open = Path.open
+    opened = []
+
+    def slow_open(path, *args, **options):
+        opened.append(path)
+        if len(opened) > 1:  # the first one is the check at the start
+            finish.wait(5)
+            raise OSError("the disk is gone")
+        return real_open(path, *args, **options)
+
+    def window(chip, board_is_here):
+        chip.press_keys(0, (0x04,))
+        assert len(fake.injected) == 2  # pressed and let go, with the disk stuck
+        assert not finish.is_set()
+        finish.set()
+
+    monkeypatch.setattr(Path, "open", slow_open)
+    monkeypatch.setattr(cli, "run_live", window)
+    assert run("live", "--log", str(log)) == 0
+
+
+@pytest.mark.parametrize("problem", ["no such folder", "is a folder", "read-only"])
+def test_a_log_that_cannot_be_written_is_refused_at_the_start(
+    fake, live_mode, tmp_path, problem
+):
+    log = tmp_path / "board.log"
+    if problem == "no such folder":
+        log = tmp_path / "missing" / "board.log"
+    elif problem == "is a folder":
+        log.mkdir()
+    else:
+        log.touch()
+        log.chmod(0o444)
+    assert run("live", "--log", str(log)) == 1
+    assert live_mode == [] and fake.sent == []
+    if problem == "read-only":
+        log.chmod(0o666)  # or Windows cannot delete it
+
+
+def test_the_log_carries_on_after_a_write_that_failed(
+    fake, live_mode, monkeypatch, tmp_path
+):
+    log = tmp_path / "board.log"
+    real_open = Path.open
+    opened = []
+
+    def flaky_open(path, *args, **options):
+        opened.append(path)
+        if len(opened) == 2:  # the first line, after the check at the start
+            raise OSError("busy")
+        return real_open(path, *args, **options)
+
+    monkeypatch.setattr(Path, "open", flaky_open)
+    monkeypatch.setattr(cli, "run_live", lambda chip, here: chip.press_keys(0, (4,)))
+    assert run("live", "--log", str(log)) == 0
+    assert logged(log)[-1] == ("command 02", "answered 00")
+
+
+def test_ctrl_c_while_the_log_closes_does_not_hide_a_stuck_key(
+    fake, live_mode, monkeypatch, tmp_path, capsys
+):
+    def window(chip, board_is_here):
+        raise device.ReleaseError()
+
+    def interrupted(thread, timeout=None):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "run_live", window)
+    monkeypatch.setattr(threading.Thread, "join", interrupted)
+    assert run("live", "--log", str(tmp_path / "board.log")) == 1
+    assert "stuck down" in capsys.readouterr().err

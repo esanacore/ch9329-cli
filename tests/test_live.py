@@ -37,6 +37,7 @@ class RecordingSender:
         self.busy = False
         self.typing = False
         self.away = False
+        self.caps_lock = False
         self.strokes = []
 
     def send(self, action):
@@ -48,6 +49,7 @@ class RecordingSender:
 @pytest.fixture(autouse=True)
 def quick_retries(monkeypatch):
     monkeypatch.setattr(live, "RETRY_S", 0.01)
+    monkeypatch.setattr(live, "IDLE_CHECK_S", 60)  # only where a test asks for it
 
 
 @pytest.fixture
@@ -1501,3 +1503,112 @@ def test_a_message_survives_pressing_shift(show):
         assert tk.labels[-1].options["text"] == live.UNSUPPORTED
 
     show(script)
+
+
+@pytest.mark.parametrize("answer", [silent, unplugged])
+def test_an_idle_window_notices_that_the_target_is_gone(monkeypatch, answer):
+    monkeypatch.setattr(live, "IDLE_CHECK_S", 0.01)
+    fake = FakeChip()
+    target = Target(fake, answer)
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    wait_for(lambda: len(fake.sent) >= 2)
+    assert not sender.away and fake.injected == []  # only asks, never types
+    target.gone = True
+    wait_for(lambda: sender.away)
+    target.gone = False
+    wait_for(lambda: not sender.away)
+    sender.close()
+    assert sender.error is None
+
+
+def test_an_idle_drag_is_kept(monkeypatch):
+    monkeypatch.setattr(live, "IDLE_CHECK_S", 0.01)
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send(MouseState(1, 1, 1, button_changed=True))
+    wait_for(lambda: len(fake.sent) >= 4)
+    assert len(fake.injected) == 1
+    sender.close()
+    assert fake.injected[-1][6] == 0
+
+
+def test_no_checks_while_there_is_something_to_send(monkeypatch):
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(live, "IDLE_CHECK_S", 60)
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    for _ in range(20):
+        sender.send((0, A))
+    wait_until_sent(sender)
+    sender.close()
+    assert fake.sent == fake.injected
+
+
+def test_closing_with_the_target_gone_says_so(monkeypatch):
+    monkeypatch.setattr(live, "IDLE_CHECK_S", 0.01)
+    fake = FakeChip(info=DISCONNECTED)
+    chip = Ch9329(fake)
+    sender = LiveSender(chip, lambda: False)
+    wait_for(lambda: sender.away)
+    sender.close()
+    assert isinstance(outcome(sender, chip), live.TargetGoneError)
+
+
+def test_the_window_shows_the_other_computers_caps_lock(show, sender, monkeypatch):
+    def script(tk):
+        status = tk.labels[0].options
+        assert status["text"] == live.LIVE[0]
+        sender.caps_lock = True
+        tk.tick()
+        assert status["text"] == live.LIVE[0] + live.CAPS_LOCK
+        tk.foreground[0] = False
+        tk.tick()
+        assert status["text"] == live.PAUSED[0]
+
+    show(script)
+
+    monkeypatch.setattr(live, "IDLE_CHECK_S", 0.01)
+    fake = FakeChip(info=bytes([0x38, 0x01, 0x02, 0, 0, 0, 0, 0]))
+    real_sender = LiveSender(Ch9329(fake), lambda: False)
+    wait_for(lambda: real_sender.caps_lock)
+    fake.info = bytes([0x38, 0x01, 0x05, 0, 0, 0, 0, 0])  # the other two locks
+    wait_for(lambda: not real_sender.caps_lock)
+    real_sender.close()
+
+
+def test_a_board_that_will_not_give_its_status_is_waited_for(monkeypatch):
+    """That says nothing about the target, so it never counts as a rejection."""
+    monkeypatch.setattr(live, "IDLE_CHECK_S", 0.01)
+    fake = FakeChip()
+    target = Target(fake, lambda command: rejection(0x01))
+    target.gone = True
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    wait_for(lambda: len(fake.sent) > 3 * live.MAX_REJECTIONS)
+    assert sender.away and sender.error is None
+    target.gone = False
+    wait_for(lambda: not sender.away)
+    sender.close()
+    assert sender.error is None
+
+
+def test_good_idle_checks_do_not_excuse_rejected_keys(monkeypatch):
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(live, "IDLE_CHECK_S", 0.01)
+    fake = FakeChip()
+    normal = fake._reply
+    checks = [0]
+
+    def reply(raw):
+        checks[0] += raw[3] == 0x01
+        pressed = raw[3] == 0x02 and any(raw[5:-1])
+        return rejection(0x02) if pressed else normal(raw)
+
+    fake._reply = reply
+    chip = Ch9329(fake)
+    sender = LiveSender(chip, lambda: False)
+    for _ in range(live.MAX_REJECTIONS):
+        assert sender.error is None
+        sender.send((0, A))
+        seen = checks[0]
+        wait_for(lambda: sender.error or (checks[0] > seen + 2 and not sender.away))
+    assert isinstance(outcome(sender, chip), ChipError)

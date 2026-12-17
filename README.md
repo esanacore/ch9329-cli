@@ -168,10 +168,12 @@ this one to carry on. Close it, or press Alt+F4, to stop.
   **Stop typing** to stop. It types nothing at all if the text has characters a US
   keyboard lacks.
 - **If the other computer restarts or the board stops answering**, the window says
-  **WAITING** and tries again every second. It only notices at your next key or mouse
-  action. That action, anything still waiting to go out, and what you type meanwhile
-  are dropped. A clipboard text is cut off, and the window says roughly how much is missing.
+  **WAITING** and tries again every second. The key or mouse action that was under way,
+  anything still waiting to go out, and what you type meanwhile are dropped. A
+  clipboard text is cut off, and the window says roughly how much is missing.
   Not tried with a real restart yet.
+- **To see how the board behaves**, add `--log board.log`. It notes the time whenever
+  the board starts to answer differently. It never holds keys, text or positions.
 - **Keys are tapped, not held.** Holding a key repeats it, but games and shortcuts
   that need a key kept down will not work. Nor will Shift, Ctrl or Alt alone.
 - **Shift, Ctrl and Alt do work with clicking, dragging and scrolling.** The target
@@ -181,7 +183,7 @@ this one to carry on. Close it, or press Alt+F4, to stop.
 - **The mouse covers one screen**, probably the main one if the target has several.
   Sideways scrolling is not passed on.
 - Both computers need a US layout. Letter case follows the target's Caps Lock, except
-  with Type clipboard, which allows for it.
+  with Type clipboard, which allows for it. The window says when it is on.
 - It needs Tk, which the standard Python installer for Windows includes.
 
 ## Troubleshooting

@@ -3,9 +3,13 @@
 import argparse
 import re
 import sys
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from datetime import datetime
 from pathlib import Path
+from queue import SimpleQueue
 
 import serial
 
@@ -29,6 +33,9 @@ Check, in this order:
   3. No jumper caps on CFG0/CFG1. In the other serial modes the chip may type
      these bytes on the target, so check this before trying again.
   4. The baud rate. The factory default is 9600."""
+
+
+LOG_CLOSE_S = 2.0  # how long to wait for the last lines of a log
 
 
 class UserError(Exception):
@@ -185,9 +192,53 @@ def _cmd_mouse_click(chip: Ch9329, args: argparse.Namespace) -> None:
     )
 
 
+@contextmanager
+def _log_changes(chip: Ch9329, path: Path | None) -> Iterator[None]:
+    """Add a line to the file each time a command starts to go differently.
+
+    For finding out what the board does when the target restarts. It holds no
+    keys, text or positions, and no line per key press.
+    """
+    if path is None:
+        yield
+        return
+    with path.open("a", encoding="utf-8"):
+        pass  # fail now, not halfway, if it cannot be written
+    last: dict[int, str] = {}
+    lines: SimpleQueue[str | None] = SimpleQueue()
+
+    def note(command: int, outcome: str) -> None:
+        if last.get(command) != outcome:
+            last[command] = outcome
+            now = datetime.now().isoformat(sep=" ", timespec="milliseconds")
+            lines.put(f"{now}  command {command:02X}  {outcome}\n")
+
+    def write() -> None:
+        for line in iter(lines.get, None):
+            with suppress(OSError), path.open("a", encoding="utf-8") as file:
+                file.write(line)
+
+    # In its own thread, so that a slow disk cannot keep a key held down.
+    writer = threading.Thread(target=write, daemon=True)
+    writer.start()
+    chip.on_outcome = note
+    try:
+        yield
+    finally:
+        lines.put(None)
+        # Ctrl+C here only ends the wait. It must not hide why live mode ended.
+        with suppress(KeyboardInterrupt):
+            writer.join(LOG_CLOSE_S)
+
+
 def _cmd_live(chip: Ch9329, args: argparse.Namespace) -> None:
     if sys.platform != "win32":
         raise UserError("live mode only works on Windows for now")
+    with _log_changes(chip, args.log):
+        _live(chip)
+
+
+def _live(chip: Ch9329) -> None:
     info, _ = chip.read_info()
     if not info.usb_connected:
         raise UserError("the board says no computer is connected to its USB plug")
@@ -259,6 +310,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     live = commands.add_parser(
         "live", help="pass your typing and mouse to the other computer (Windows)"
+    )
+    live.add_argument(
+        "--log",
+        type=Path,
+        metavar="FILE",
+        help="note when the board starts to answer differently; holds no keys or text",
     )
     live.set_defaults(run=_cmd_live)
     return parser

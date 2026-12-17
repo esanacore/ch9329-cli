@@ -35,7 +35,13 @@ from ch9329_cli.keymap import (
     text_to_strokes,
     undo_caps_lock,
 )
-from ch9329_cli.protocol import ABSOLUTE_RANGE, MAX_WHEEL_STEP, Ch9329Error, ChipError
+from ch9329_cli.protocol import (
+    ABSOLUTE_RANGE,
+    MAX_WHEEL_STEP,
+    Ch9329Error,
+    ChipError,
+    ChipInfo,
+)
 
 # Modifier bits in a Tk key event on Windows.
 TK_SHIFT = 0x0001
@@ -75,8 +81,9 @@ CHECK_EVERY_MS = 100
 # How long the clipboard button ignores clicks after the typing ended.
 QUIET_S = 1.0
 
+IDLE_CHECK_S = 1.0  # how long without an action before asking how the target is
 RETRY_S = 1.0  # how often to ask a silent board whether it is back
-# After this many rejections in a row, with the target there, waiting is no use.
+# After this many rejected reports in a row, with the target there, give up.
 MAX_REJECTIONS = 5
 
 LIVE = ("LIVE: your keys and mouse go to the other computer", "#1b7f3b")
@@ -84,6 +91,7 @@ FINISHING = ("FINISHING: sending what you already typed", "#9a6700")
 PAUSED = ("PAUSED: click in this window to carry on", "#555555")
 WAITING = ("WAITING: the other computer is not responding, nothing is sent", "#b42318")
 TYPING_COLOUR = "#9a6700"
+CAPS_LOCK = " (Caps Lock is on there)"
 HELP = "Close this window, or press Alt+F4, to stop."
 PAD = "This area is the other computer's screen.\nPoint, click, drag and scroll here."
 UNSUPPORTED = "That key is not supported, so nothing was sent."
@@ -101,6 +109,21 @@ class SameComputerError(Ch9329Error):
             "and be sent again, without end. Plug the board into the other computer "
             "and keep only the serial adapter here."
         )
+
+
+class TargetGoneError(Ch9329Error):
+    """The board answers, but no computer is connected to it."""
+
+    def __init__(self) -> None:
+        super().__init__("no computer is connected to the board's USB plug")
+
+
+class NoStatusError(Ch9329Error):
+    """The board refused to say how it is. That tells nothing about the target."""
+
+
+# What a restart of the target can look like. Live mode waits for these to pass.
+PASSING = (NoReplyError, ChipError, ReleaseError, TargetGoneError, NoStatusError)
 
 
 @dataclass(frozen=True)
@@ -124,7 +147,11 @@ class Text:
         self.stopped = False
 
 
-Action = Stroke | MouseState | Text
+class Check:
+    """Ask how the target is. Queued by the sender itself when nothing happens."""
+
+
+Action = Stroke | MouseState | Text | Check
 
 
 def _merged(waiting: Action, new: Action) -> MouseState | None:
@@ -153,6 +180,7 @@ class LiveSender:
 
     def __init__(self, chip: Ch9329, board_is_here: Callable[[], bool]):
         self.error: Exception | None = None
+        self.caps_lock = False  # on the target, when last asked
         self._chip = chip
         self._board_is_here = board_is_here
         self._waiting: deque[Action] = deque()
@@ -216,7 +244,7 @@ class LiveSender:
                 try:
                     self._pass_on()
                     return
-                except (NoReplyError, ChipError, ReleaseError) as error:
+                except PASSING as error:
                     if not self._board_came_back(error):
                         raise
         except Exception as error:
@@ -226,6 +254,10 @@ class LiveSender:
         """Send actions as they come, until told to stop."""
         with self._chip.mouse_session() as set_mouse:
             while (action := self._next()) is not None:
+                if isinstance(action, Check):
+                    if not self._read_info().usb_connected:
+                        raise TargetGoneError()
+                    continue
                 # Again, because the action may have waited a while.
                 self._refuse_if_board_is_here()
                 if isinstance(action, MouseState):
@@ -246,7 +278,7 @@ class LiveSender:
 
     def _type(self, text: Text) -> None:
         strokes = text.strokes
-        if self._chip.read_info()[0].caps_lock:
+        if self._read_info().caps_lock:
             strokes = undo_caps_lock(strokes)
         for modifiers, key in strokes:
             if text.stopped or self._stopping:
@@ -255,6 +287,14 @@ class LiveSender:
             self._chip.press_keys(modifiers, (key,))
             text.left -= 1
             self._rejections = 0
+
+    def _read_info(self) -> ChipInfo:
+        try:
+            info, _ = self._chip.read_info()
+        except ChipError as error:
+            raise NoStatusError(str(error)) from error
+        self.caps_lock = info.caps_lock
+        return info
 
     def _refuse_if_board_is_here(self) -> None:
         try:
@@ -286,7 +326,7 @@ class LiveSender:
                     return False
                 self._refuse_if_board_is_here()
                 self._chip.release_everything(*self._position)
-            except (NoReplyError, ChipError, ReleaseError) as again:
+            except PASSING as again:
                 error = again
             else:
                 with self._changed:
@@ -300,7 +340,7 @@ class LiveSender:
             with self._changed:
                 if self._changed.wait_for(lambda: self._stopping, RETRY_S):
                     return False
-            info, _ = self._chip.read_info()
+            info = self._read_info()
             if info.target_asleep or not info.usb_connected:
                 self._rejections = 0  # only to be expected
             if info.usb_connected:
@@ -310,10 +350,13 @@ class LiveSender:
         """Wait for the next action. None means stop."""
         with self._changed:
             self._sending = None
-            while not self._waiting and not self._stopping:
-                self._changed.wait()
+            self._changed.wait_for(
+                lambda: self._waiting or self._stopping, IDLE_CHECK_S
+            )
             if self._stopping:
                 return None
+            if not self._waiting:
+                return Check()
             self._sending = self._waiting.popleft()
             return self._sending
 
@@ -641,6 +684,8 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
             text, colour = f"TYPING: {typing.left} characters left", TYPING_COLOUR
         elif mouse.live:
             text, colour = LIVE
+            if sender.caps_lock:
+                text += CAPS_LOCK
         elif sender.busy:
             text, colour = FINISHING
         else:

@@ -7,8 +7,11 @@
   Type clipboard, with the board in a second computer.
 - [ ] Check whether Shift + scroll, or several Shift + clicks in a row, bring up the
   Sticky Keys prompt on a Windows target. If so, keep Shift down between steps.
-- [ ] Restart the target, and put it to sleep, while `live` runs, then move the mouse on
-  the pad. It should show WAITING and then carry on. What the board really answers at such times is not known.
+- [ ] Run `live --log board.log` and restart the target. The window should show WAITING
+  by itself and then carry on. What the board really answers then is not known, so
+  put what the log shows in `docs/findings.md`.
+- [ ] The same, but put the target to sleep. The window may stay LIVE until something
+  is sent, so move the mouse on the pad. Note whether that wakes the target.
 
 ## Ideas
 
