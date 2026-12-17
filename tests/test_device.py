@@ -140,3 +140,40 @@ def test_foreign_bytes_are_all_kept_for_display(fake):
     with pytest.raises(ProtocolError) as caught:
         Ch9329(fake).read_info()
     assert caught.value.raw == b"login: \r\nhello"
+
+
+def drag_report(buttons, x):
+    data = bytes([0x02, buttons]) + x.to_bytes(2, "little") + bytes(3)
+    return frame(0x04, data)
+
+
+def test_mouse_session_holds_a_button_between_calls(fake):
+    with Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0)
+        set_mouse(2, 0, 1, 0)
+        set_mouse(3, 0, 0, 0)
+    assert fake.sent == [drag_report(1, 1), drag_report(1, 2), drag_report(0, 3)]
+
+
+def test_leaving_a_mouse_session_lets_go_where_the_pointer_is(fake):
+    with Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0)
+        set_mouse(2, 0, 1, 0)
+    assert fake.sent[-1] == drag_report(0, 2)
+
+
+@pytest.mark.parametrize("failing_call", [0, 1, 2])
+def test_mouse_session_lets_go_after_an_error(fake, failing_call):
+    fake.script = [None] * failing_call + [b""]
+    with pytest.raises(NoReplyError), Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0)
+        set_mouse(2, 0, 1, 0)
+        set_mouse(3, 0, 0, 0)
+    at = failing_call + 1
+    assert fake.sent[failing_call + 1 :] == [drag_report(0, at)] * 2
+
+
+def test_an_unconfirmed_button_release_is_reported(fake):
+    fake.script = [None, b"", b"", b""]
+    with pytest.raises(ReleaseError), Ch9329(fake).mouse_session() as set_mouse:
+        set_mouse(1, 0, 1, 0)

@@ -2,7 +2,7 @@
 
 Last updated 2026-12-17. The board enumerates over USB as a CH9329 and answers
 CH9329 commands over serial. Every command works on it,
-with two gaps: `live` has not typed on a second computer yet, and middle click has
+with two gaps: `live` has not been used with a second computer yet, and middle click has
 not been tried.
 
 ## What it is
@@ -47,7 +47,8 @@ What the photos show:
 | `mouse-move --screen` works on real hardware | Confirmed | Within 1 pixel, see "Mouse results" |
 | `mouse-click left` works on real hardware | Confirmed | Windows saw the button go down, then up 82 ms later |
 | `live` refuses when the board is in the same computer | Confirmed | Run on the real board, which was plugged into the laptop |
-| `live` types on another computer | **Untested** | Window and keys checked against a simulated chip. Needs a second computer |
+| `live` types and moves the mouse on another computer | **Untested** | Window, keys and mouse checked against a simulated chip. Needs a second computer |
+| Scroll wheel and dragging | Documented | Protocol V1.3, sections 2.2.4 and 2.2.5. Not tried on the board |
 | `mouse-click middle` works on real hardware | **Untested** | Only run against a simulated chip |
 
 ## Answers from the datasheet

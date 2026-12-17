@@ -48,6 +48,7 @@ SERIAL_MODES = {0: "protocol", 1: "ASCII", 2: "transparent"}
 
 ABSOLUTE_RANGE = 4096
 MAX_RELATIVE_STEP = 127
+MAX_WHEEL_STEP = 127
 
 
 class Ch9329Error(Exception):
@@ -266,14 +267,21 @@ def relative_mouse_report(buttons: int = 0, dx: int = 0, dy: int = 0) -> bytes:
     return bytes([0x01, buttons, dx & 0xFF, dy & 0xFF, 0x00])
 
 
-def absolute_mouse_report(x: int, y: int, width: int, height: int) -> bytes:
-    """Return the 7-byte absolute mouse report for a pixel on the target screen."""
+def absolute_mouse_report(
+    x: int, y: int, width: int, height: int, buttons: int = 0, wheel: int = 0
+) -> bytes:
+    """Return the 7-byte absolute mouse report for a pixel on the target screen.
+
+    ``buttons`` are the ones held down. A positive ``wheel`` scrolls up.
+    """
+    if abs(wheel) > MAX_WHEEL_STEP:
+        raise ValueError(f"one wheel step is limited to +/-{MAX_WHEEL_STEP}")
     if not (0 <= x < width and 0 <= y < height):
         raise ValueError(f"({x}, {y}) is outside the {width}x{height} screen")
     chip_x = x * ABSOLUTE_RANGE // width
     chip_y = y * ABSOLUTE_RANGE // height
     position = chip_x.to_bytes(2, "little") + chip_y.to_bytes(2, "little")
-    return bytes([0x02, 0x00]) + position + b"\x00"
+    return bytes([0x02, buttons]) + position + bytes([wheel & 0xFF])
 
 
 def split_relative_move(dx: int, dy: int) -> list[tuple[int, int]]:

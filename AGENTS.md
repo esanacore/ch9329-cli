@@ -12,6 +12,7 @@ Start with `docs/findings.md`, which separates confirmed facts from assumptions.
   them to focus Notepad, and wait for their go. Do not use `--yes` without it.
 - Never remove or bypass the same-computer check in `live`. Without it, one key
   press repeats forever.
+- Mouse buttons may only be held inside `Ch9329.mouse_session`, which lets go of them.
 - Never write config, change VID/PID, strings or baud, reset, or factory reset
   without asking. Do not add those commands to `ALLOWED_COMMANDS` on your own.
 - If a reply is malformed, stop and show the raw bytes. Do not guess.

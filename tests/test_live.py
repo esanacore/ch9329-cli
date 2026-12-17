@@ -3,6 +3,7 @@
 import signal
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +11,13 @@ import pytest
 from ch9329_cli import device, live
 from ch9329_cli.device import Ch9329, NoReplyError, ReleaseError
 from ch9329_cli.keymap import ALT, CTRL, SHIFT
-from ch9329_cli.live import KeySender, LiveKeyboard, SameComputerError
+from ch9329_cli.live import (
+    LiveKeyboard,
+    LiveMouse,
+    LiveSender,
+    MouseState,
+    SameComputerError,
+)
 
 from fake_chip import FakeChip
 
@@ -19,14 +26,15 @@ A, B, BACKSPACE = 0x04, 0x05, 0x2A
 
 
 class RecordingSender:
-    """Stands in for KeySender and records the strokes."""
+    """Stands in for LiveSender and records the actions."""
 
     def __init__(self):
         self.busy = False
+        self.typing = False
         self.strokes = []
 
-    def send(self, stroke):
-        self.strokes.append(stroke)
+    def send(self, action):
+        self.strokes.append(action)
 
 
 @pytest.fixture
@@ -36,7 +44,7 @@ def sender():
 
 @pytest.fixture
 def keyboard(sender):
-    return LiveKeyboard(sender, lambda: False)
+    return LiveKeyboard(sender)
 
 
 @pytest.mark.parametrize(
@@ -68,7 +76,7 @@ def test_an_unknown_key_sends_nothing_and_is_reported(sender, keyboard):
 def test_a_held_key_repeats_only_while_the_board_keeps_up(sender, keyboard):
     keyboard.key_down(VK_BACKSPACE, 0)
     keyboard.key_down(VK_BACKSPACE, 0)
-    sender.busy = True
+    sender.typing = True
     keyboard.key_down(VK_BACKSPACE, 0)
     assert sender.strokes == [(0, BACKSPACE)] * 2
 
@@ -81,7 +89,7 @@ def test_a_held_lock_key_is_sent_once(sender, keyboard, lock_key):
 
 
 def test_fast_typing_is_never_dropped(sender, keyboard):
-    sender.busy = True
+    sender.typing = True
     for key in (VK_A, VK_B):
         keyboard.key_down(key, 0)
         keyboard.key_up(key)
@@ -90,21 +98,11 @@ def test_fast_typing_is_never_dropped(sender, keyboard):
 
 
 def test_losing_focus_forgets_held_keys(sender, keyboard):
-    sender.busy = True
+    sender.typing = True
     keyboard.key_down(VK_A, 0)
     keyboard.focus_lost()
     keyboard.key_down(VK_A, 0)
     assert sender.strokes == [(0, A)] * 2
-
-
-def test_stops_before_sending_if_the_board_moves_to_this_computer(sender):
-    here = [False]
-    keyboard = LiveKeyboard(sender, lambda: here[0])
-    keyboard.key_down(VK_A, 0)
-    here[0] = True
-    with pytest.raises(SameComputerError):
-        keyboard.key_down(VK_B, 0)
-    assert sender.strokes == [(0, A)]
 
 
 def reports(fake):
@@ -112,14 +110,33 @@ def reports(fake):
     return [raw[7] for raw in fake.injected]
 
 
+def wait_until_sent(sender):
+    deadline = time.monotonic() + 5
+    while sender.busy:
+        assert time.monotonic() < deadline
+
+
+def test_stops_before_sending_if_the_board_moves_to_this_computer():
+    here = [False]
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: here[0])
+    sender.send(MouseState(1, 1))
+    wait_until_sent(sender)
+    here[0] = True
+    for action in ((0, A), MouseState(2, 2)):
+        with pytest.raises(SameComputerError):
+            sender.send(action)
+    sender.close()
+    assert len(fake.injected) == 1
+
+
 def test_sender_presses_and_releases_in_order(monkeypatch):
     monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
     fake = FakeChip()
-    sender = KeySender(Ch9329(fake))
+    sender = LiveSender(Ch9329(fake), lambda: False)
     sender.send((0, A))
     sender.send((0, B))
-    sender._strokes.join()
-    assert not sender.busy
+    wait_until_sent(sender)
     sender.close()
     assert reports(fake) == [A, 0, B, 0]
 
@@ -133,7 +150,7 @@ def test_closing_finishes_the_current_key_and_drops_the_rest(monkeypatch):
 
     monkeypatch.setattr(device.time, "sleep", hold)
     fake = FakeChip()
-    sender = KeySender(Ch9329(fake))
+    sender = LiveSender(Ch9329(fake), lambda: False)
     sender.send((0, A))
     sender.send((0, B))
     assert pressed.wait(5)
@@ -146,7 +163,7 @@ def test_closing_finishes_the_current_key_and_drops_the_rest(monkeypatch):
 def test_sender_stops_at_the_first_error():
     fake = FakeChip()
     fake.script = [b""]
-    sender = KeySender(Ch9329(fake))
+    sender = LiveSender(Ch9329(fake), lambda: False)
     sender.send((0, A))
     sender.send((0, B))
     sender._thread.join(5)
@@ -159,8 +176,8 @@ def test_a_board_error_ends_live_mode(monkeypatch):
     fake = FakeChip()
     fake.script = [b""]
 
-    def window(sender, keyboard, should_stop):
-        keyboard.key_down(VK_A, 0)
+    def window(sender, should_stop):
+        sender.send((0, A))
         sender._thread.join(5)
 
     monkeypatch.setattr(live, "_show_window", window)
@@ -171,7 +188,7 @@ def test_a_board_error_ends_live_mode(monkeypatch):
 def test_a_window_error_still_stops_the_sender(monkeypatch):
     senders = []
 
-    def window(sender, keyboard, should_stop):
+    def window(sender, should_stop):
         senders.append(sender)
         raise KeyboardInterrupt
 
@@ -187,8 +204,8 @@ def test_a_key_that_may_be_stuck_is_always_reported(monkeypatch, ending):
     fake = FakeChip()
     fake.script = [None, b"", b"", b""]
 
-    def window(sender, keyboard, should_stop):
-        keyboard.key_down(VK_A, 0)
+    def window(sender, should_stop):
+        sender.send((0, A))
         sender._thread.join(5)
         if ending is not None:
             raise ending
@@ -205,8 +222,8 @@ def test_ctrl_c_while_a_key_is_down_still_releases_it(monkeypatch):
         pressed.set()
         let_go.wait(5)
 
-    def window(sender, keyboard, should_stop):
-        keyboard.key_down(VK_A, 0)
+    def window(sender, should_stop):
+        sender.send((0, A))
         assert pressed.wait(5)
         assert not should_stop()
         signal.raise_signal(signal.SIGINT)
@@ -238,11 +255,26 @@ class FakeTk:
     def Tk(self):
         return self
 
+    TkVersion = 9.0
+
+    def Frame(self, root):
+        return self
+
+    def pack(self, **options):
+        pass
+
     def Label(self, root, **options):
-        label = SimpleNamespace(options=options, pack=lambda **kwargs: None)
+        label = SimpleNamespace(options=options, pack=self.pack)
         label.config = options.update
+        label.bind = lambda name, handler: self.bind(f"pad {name}", handler)
+        label.winfo_width = lambda: 101
+        label.winfo_height = lambda: 51
         self.labels.append(label)
         return label
+
+    def Button(self, root, **options):
+        self.handlers["button"] = lambda event: options["command"]()
+        return SimpleNamespace(pack=self.pack)
 
     # The window
     def title(self, text):
@@ -303,11 +335,16 @@ def show(monkeypatch, sender):
     )
     monkeypatch.setattr(live.windows, "disable_input_methods", lambda: None)
 
-    def run(script, here=lambda: False, should_stop=lambda: False):
+    button_down = [True]
+    monkeypatch.setattr(live.windows, "is_mouse_button_down", lambda: button_down[0])
+    monkeypatch.setattr(live, "ACTIVATION_S", 0)
+
+    def run(script, should_stop=lambda: False):
         tk = FakeTk(script)
         tk.foreground = foreground
+        tk.button_down = button_down
         monkeypatch.setitem(sys.modules, "tkinter", tk)
-        live._show_window(sender, LiveKeyboard(sender, here), should_stop)
+        live._show_window(sender, should_stop)
         return tk
 
     return run
@@ -334,6 +371,11 @@ def test_alt_f4_closes_the_window_and_is_not_sent(show, sender):
     assert sender.strokes == [(0, 0x3D)]
 
 
+def test_the_button_sends_ctrl_alt_delete(show, sender):
+    show(lambda tk: tk.fire("button"))
+    assert sender.strokes == [(CTRL | ALT, 0x4C)]
+
+
 def test_the_close_button_stops_the_loop(show):
     def script(tk):
         tk.handlers["WM_DELETE_WINDOW"]()
@@ -347,9 +389,12 @@ def test_an_error_in_a_key_handler_closes_the_window_and_is_raised(show, sender)
         tk.fire("<KeyPress>", keycode=VK_A, state=0)
         assert not tk.running
 
+    def refuse(action):
+        raise SameComputerError
+
+    sender.send = refuse
     with pytest.raises(SameComputerError):
-        show(script, here=lambda: True)
-    assert sender.strokes == []
+        show(script)
 
 
 def test_the_window_checks_regularly_whether_to_stop(show):
@@ -380,7 +425,7 @@ def test_the_label_follows_the_real_focus(show, sender):
         tk.fire("<FocusIn>")
         assert tk.status == "PAUSED"
         # The key-up went elsewhere, so this is a new press, not a repeat.
-        sender.busy = True
+        sender.typing = True
         tk.fire("<KeyPress>", keycode=VK_A, state=0)
 
     show(script)
@@ -390,9 +435,9 @@ def test_the_label_follows_the_real_focus(show, sender):
 def test_an_unsupported_key_is_mentioned_until_the_next_key(show):
     def script(tk):
         tk.fire("<KeyPress>", keycode=0xE7, state=0)
-        assert tk.labels[1].options["text"] == live.UNSUPPORTED
+        assert tk.labels[2].options["text"] == live.UNSUPPORTED
         tk.fire("<KeyPress>", keycode=VK_A, state=0)
-        assert tk.labels[1].options["text"] == live.HELP
+        assert tk.labels[2].options["text"] == live.HELP
 
     show(script)
 
@@ -405,3 +450,319 @@ def test_input_methods_are_off_before_the_window_opens(show, monkeypatch):
     monkeypatch.setattr(FakeTk, "Tk", lambda self: order.append("window") or self)
     show(lambda tk: None)
     assert order == ["ime off", "window"]
+
+
+PAD = (101, 51)  # so that pixel 100, 50 is the far corner
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
+    return now
+
+
+@pytest.fixture
+def mouse(sender, clock):
+    mouse = LiveMouse(sender)
+    mouse.set_live(True)
+    clock[0] += 1
+    return mouse
+
+
+@pytest.mark.parametrize(
+    ("pixel", "position"),
+    [
+        ((0, 0), (0, 0)),
+        ((100, 50), (4095, 4095)),
+        ((50, 25), (2047, 2047)),
+        ((-30, 900), (0, 4095)),  # dragged off the pad
+    ],
+)
+def test_the_pad_covers_the_whole_target_screen(sender, mouse, pixel, position):
+    mouse.move(*pixel, *PAD)
+    assert sender.strokes == [MouseState(*position)]
+
+
+def test_a_pad_squeezed_to_nothing_is_harmless(sender, mouse):
+    mouse.move(0, 0, 1, 1)
+    assert sender.strokes == [MouseState(0, 0)]
+
+
+@pytest.mark.parametrize(("tk_button", "bit"), [(1, 1), (2, 4), (3, 2)])
+def test_a_drag_holds_the_right_button(sender, mouse, tk_button, bit):
+    mouse.move(0, 0, *PAD)
+    mouse.button_down(tk_button)
+    mouse.move(100, 50, *PAD)
+    mouse.button_up(tk_button)
+    assert sender.strokes == [
+        MouseState(0, 0),
+        MouseState(0, 0, bit, button_changed=True),
+        MouseState(4095, 4095, bit),
+        MouseState(4095, 4095, 0, button_changed=True),
+    ]
+
+
+def test_an_unknown_button_is_ignored(sender, mouse):
+    mouse.button_down(4)
+    mouse.button_up(4)
+    assert sender.strokes == []
+
+
+def test_the_click_that_activates_the_window_is_not_sent(sender, mouse, clock):
+    mouse.set_live(False)
+    mouse.set_live(True)
+    clock[0] += 0.1
+    mouse.button_down(1)
+    mouse.button_up(1)
+    assert sender.strokes == []
+    clock[0] += 0.3
+    mouse.set_live(True)
+    mouse.button_down(1)
+    assert mouse.holding
+
+
+def test_losing_focus_lets_go_and_then_nothing_is_sent(sender, mouse):
+    mouse.button_down(1)
+    mouse.set_live(False)
+    assert sender.strokes[-1] == MouseState(0, 0, 0, button_changed=True)
+    del sender.strokes[:]
+    mouse.move(5, 5, *PAD)
+    mouse.button_down(1)
+    mouse.scroll(120)
+    assert sender.strokes == []
+
+
+def test_scrolling_is_sent_in_whole_notches(sender, mouse):
+    for delta in (120, -240, 50, 50, 50, -30, 120 * 500):
+        mouse.scroll(delta)
+    assert [state.wheel for state in sender.strokes] == [1, -2, 1, 127]
+
+
+MOVE, FURTHER = MouseState(1, 1), MouseState(2, 2)
+UP, DOWN = MouseState(1, 1, wheel=1), MouseState(1, 1, wheel=-1)
+PRESS = MouseState(1, 1, 1, button_changed=True)
+DRAG = MouseState(2, 2, 1)
+
+
+@pytest.mark.parametrize(
+    ("waiting", "new", "merged"),
+    [
+        (MOVE, FURTHER, FURTHER),
+        (MOVE, UP, UP),
+        (UP, UP, MouseState(1, 1, wheel=2)),
+        (UP, DOWN, MouseState(1, 1)),
+        (UP, MOVE, UP),
+        (UP, FURTHER, None),
+        (MOVE, PRESS, None),
+        (PRESS, DRAG, None),
+        ((0, A), MOVE, None),
+        (MOVE, (0, A), None),
+    ],
+)
+def test_only_movement_and_scrolling_are_merged(waiting, new, merged):
+    assert live._merged(waiting, new) == merged
+
+
+def test_merged_scrolling_stays_in_range():
+    fast = MouseState(1, 1, wheel=-100)
+    assert live._merged(fast, fast).wheel == -127
+
+
+def test_a_fast_mouse_does_not_build_up_a_queue(monkeypatch):
+    pressed, let_go = threading.Event(), threading.Event()
+
+    def hold(seconds):
+        pressed.set()
+        let_go.wait(5)
+
+    monkeypatch.setattr(device.time, "sleep", hold)
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send((0, A))
+    assert pressed.wait(5)
+    for x in range(500):
+        sender.send(MouseState(x, 0))
+    let_go.set()
+    wait_until_sent(sender)
+    sender.close()
+    assert len(fake.injected) == 3
+    assert fake.injected[-1][7:9] == (499).to_bytes(2, "little")
+
+
+def test_closing_during_a_drag_lets_go_of_the_button():
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send(MouseState(7, 9, 1, button_changed=True))
+    wait_until_sent(sender)
+    sender.close()
+    assert sender.error is None
+    assert [raw[6:] for raw in fake.injected][1:] == [
+        bytes.fromhex("00 0700 0900 00") + fake.injected[1][-1:]
+    ]
+
+
+def test_a_key_error_during_a_drag_lets_go_of_the_button():
+    fake = FakeChip()
+    fake.script = [None, b""]
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send(MouseState(7, 9, 1, button_changed=True))
+    sender.send((0, A))
+    sender._thread.join(5)
+    sender.close()
+    assert isinstance(sender.error, NoReplyError)
+    assert fake.injected[-1][3] == 0x04 and fake.injected[-1][6] == 0
+
+
+def test_window_passes_on_mouse_events(show, sender):
+    def script(tk):
+        tk.fire("pad <Motion>", x=100, y=0)
+        tk.fire("pad <ButtonPress>", x=100, y=0, num=3)
+        tk.fire("pad <ButtonRelease>", x=100, y=50, num=3)
+        end = {"x": 100, "y": 50, "state": 0}
+        tk.fire("pad <MouseWheel>", delta=-120, **end)
+        tk.fire("pad <TouchpadScroll>", delta=(5 << 16) | (-120 & 0xFFFF), **end)
+        tk.fire("pad <TouchpadScroll>", delta=120, **end)
+
+    show(script)
+    corner = (4095, 4095)
+    assert [state for state in sender.strokes if state.button_changed] == [
+        MouseState(4095, 0, 2, button_changed=True),
+        MouseState(*corner, 0, button_changed=True),
+    ]
+    assert [state.wheel for state in sender.strokes if state.wheel] == [-1, -1, 1]
+
+
+def test_window_lets_go_when_no_button_is_physically_down(show, sender):
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=1)
+        tk.tick()
+        assert sender.strokes[-1].buttons == 1
+        tk.button_down[0] = False
+        tk.tick()
+        assert sender.strokes[-1] == MouseState(0, 0, 0, button_changed=True)
+
+    show(script)
+
+
+@pytest.mark.parametrize("still_foreground", [False, True])
+def test_window_lets_go_when_focus_is_lost(show, sender, still_foreground):
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=1)
+        tk.foreground[0] = still_foreground
+        tk.fire("<FocusOut>")
+        assert sender.strokes[-1] == MouseState(0, 0, 0, button_changed=True)
+
+    show(script)
+
+
+def test_hovering_over_the_window_without_focus_sends_nothing(show, sender):
+    def script(tk):
+        tk.foreground[0] = False
+        tk.fire("pad <Motion>", x=5, y=5)
+        tk.fire("pad <MouseWheel>", x=5, y=5, delta=120, state=0)
+
+    show(script)
+    assert sender.strokes == []
+
+
+def test_older_tk_has_no_touchpad_event(show, monkeypatch):
+    monkeypatch.setattr(FakeTk, "TkVersion", 8.6)
+    tk = show(lambda tk: None)
+    assert "pad <TouchpadScroll>" not in tk.handlers
+
+
+@pytest.mark.parametrize(
+    ("name", "details"),
+    [
+        ("<MouseWheel>", {"delta": 120, "state": 0}),
+        ("<TouchpadScroll>", {"delta": 120, "state": 0}),
+        ("<ButtonPress>", {"num": 1}),
+    ],
+)
+def test_window_acts_where_the_pointer_is_now(show, sender, name, details):
+    def script(tk):
+        tk.fire("pad <Motion>", x=0, y=0)
+        # Moved while paused, then back with Alt+Tab: no movement to report.
+        tk.foreground[0] = False
+        tk.fire("pad <Motion>", x=100, y=50)
+        tk.foreground[0] = True
+        tk.fire(f"pad {name}", x=100, y=50, **details)
+
+    show(script)
+    last = sender.strokes[-1]
+    assert (last.x, last.y) == (4095, 4095)
+    assert last.wheel or last.button_changed
+
+
+def test_the_pointer_is_followed_as_soon_as_it_enters_the_pad(show, sender):
+    show(lambda tk: tk.fire("pad <Enter>", x=100, y=50))
+    assert sender.strokes == [MouseState(4095, 4095)]
+
+
+def test_sideways_scrolling_is_not_sent_as_vertical(show, sender):
+    show(lambda tk: tk.fire("pad <MouseWheel>", x=0, y=0, delta=120, state=0x0001))
+    assert sender.strokes == []
+
+
+def test_scrolling_during_a_drag_keeps_the_button_down(sender, mouse):
+    mouse.button_down(1)
+    mouse.scroll(120)
+    assert sender.strokes[-1] == MouseState(0, 0, 1, wheel=1)
+
+
+def test_two_buttons_can_be_held_at_once(sender, mouse):
+    mouse.button_down(1)
+    mouse.button_down(3)
+    mouse.button_up(3)
+    mouse.button_up(1)
+    assert [state.buttons for state in sender.strokes] == [1, 3, 1, 0]
+
+
+def test_touchpad_jitter_does_not_scroll(sender, mouse):
+    for delta in (-1, 1, -50, -50):
+        mouse.scroll(delta)
+    assert sender.strokes == []
+    mouse.scroll(-50)
+    assert [state.wheel for state in sender.strokes] == [-1]
+
+
+def test_mouse_movement_does_not_count_as_typing(monkeypatch):
+    pressed, let_go = threading.Event(), threading.Event()
+
+    def hold(seconds):
+        pressed.set()
+        let_go.wait(5)
+
+    monkeypatch.setattr(device.time, "sleep", hold)
+    sender = LiveSender(Ch9329(FakeChip()), lambda: False)
+    assert not sender.typing
+    sender.send((0, A))
+    assert pressed.wait(5)
+    sender.send(MouseState(1, 1))
+    assert sender.typing
+    sender.send((0, B))
+    let_go.set()
+    wait_until_sent(sender)
+    assert not sender.typing
+    sender.close()
+
+
+def test_a_waiting_mouse_action_alone_is_not_typing():
+    started, finish = threading.Event(), threading.Event()
+
+    class SlowChip(FakeChip):
+        def write(self, raw):
+            started.set()
+            finish.wait(5)
+            super().write(raw)
+
+    sender = LiveSender(Ch9329(SlowChip()), lambda: False)
+    sender.send(MouseState(1, 1))
+    assert started.wait(5)
+    sender.send(MouseState(2, 2))
+    assert sender.busy and not sender.typing
+    sender.send((0, A))
+    assert sender.typing
+    finish.set()
+    sender.close()

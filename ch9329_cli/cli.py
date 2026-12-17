@@ -258,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
     click.set_defaults(run=_cmd_mouse_click)
 
     live = commands.add_parser(
-        "live", help="pass your typing to the other computer as you type (Windows)"
+        "live", help="pass your typing and mouse to the other computer (Windows)"
     )
     live.set_defaults(run=_cmd_live)
     return parser

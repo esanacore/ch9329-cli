@@ -50,6 +50,25 @@ def fake_user32(monkeypatch, list_results, names=()):
     monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: User32)
 
 
+@pytest.mark.parametrize(
+    ("states", "down"),
+    [
+        ({}, False),
+        ({0x01: -32768}, True),
+        ({0x02: -32768}, True),
+        ({0x04: -32767}, True),
+        ({0x01: 1, 0x02: 1, 0x04: 1}, False),  # pressed earlier, not down now
+        ({0x41: -32768}, False),  # a key, not a button
+    ],
+)
+def test_any_mouse_button_held_down_is_noticed(monkeypatch, states, down):
+    class User32:
+        GetAsyncKeyState = Function(lambda button: states.get(button, 0))
+
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args: User32, raising=False)
+    assert windows.is_mouse_button_down() is down
+
+
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 
 
@@ -71,3 +90,4 @@ def test_a_device_unplugged_during_the_lookup_is_skipped(monkeypatch):
 def test_the_real_lookup_runs():
     windows.local_hid_ids()
     assert not windows.is_foreground(-1)
+    windows.is_mouse_button_down()

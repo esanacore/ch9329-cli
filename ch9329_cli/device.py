@@ -8,7 +8,7 @@ Safety rules enforced here, so no caller can skip them:
 """
 
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
 import serial
@@ -67,7 +67,7 @@ class Ch9329:
     def press_keys(self, modifiers: int, keys: tuple[int, ...]) -> None:
         """Press a combination once, then release everything."""
         report = protocol.keyboard_report(modifiers, keys)
-        with self._released_after(protocol.CMD_KEYBOARD, protocol.keyboard_report()):
+        with self._released_after(protocol.CMD_KEYBOARD, protocol.keyboard_report):
             self._send_report(protocol.CMD_KEYBOARD, report)
             time.sleep(HOLD_S)
 
@@ -90,23 +90,59 @@ class Ch9329:
     def click(self, button: str) -> None:
         """Press and release one mouse button where the pointer is."""
         report = protocol.relative_mouse_report(buttons=MOUSE_BUTTONS[button])
-        released = protocol.relative_mouse_report()
-        with self._released_after(protocol.CMD_MOUSE_RELATIVE, released):
+        with self._released_after(
+            protocol.CMD_MOUSE_RELATIVE, protocol.relative_mouse_report
+        ):
             self._send_report(protocol.CMD_MOUSE_RELATIVE, report)
             time.sleep(CLICK_HOLD_S)
 
     @contextmanager
-    def _released_after(self, command: int, released: bytes) -> Iterator[None]:
+    def mouse_session(self) -> Iterator[Callable[[int, int, int, int], None]]:
+        """Yield ``set_mouse(x, y, buttons, wheel)``, which can hold buttons down.
+
+        Buttons may stay down from one call to the next, for dragging. Leaving
+        the block lets go of them, where the pointer last was. Positions are on
+        the chip's own 4096 x 4096 grid, which covers the target's screen.
+        """
+        grid = protocol.ABSOLUTE_RANGE
+        position = (0, 0)
+        held = False
+
+        def set_mouse(x: int, y: int, buttons: int, wheel: int) -> None:
+            nonlocal position, held
+            report = protocol.absolute_mouse_report(x, y, grid, grid, buttons, wheel)
+            position = (x, y)
+            held = held or buttons != 0
+            self._send_report(protocol.CMD_MOUSE_ABSOLUTE, report)
+            held = buttons != 0
+
+        def released() -> bytes | None:
+            return (
+                protocol.absolute_mouse_report(*position, grid, grid) if held else None
+            )
+
+        with self._released_after(protocol.CMD_MOUSE_ABSOLUTE, released):
+            yield set_mouse
+
+    @contextmanager
+    def _released_after(
+        self, command: int, release_report: Callable[[], bytes | None]
+    ) -> Iterator[None]:
+        """Send the release report on the way out, unless it is None by then."""
         try:
             yield
         except BaseException:
             # Let go at once, so the key is not held long enough to repeat.
             # Then wait for the line to go quiet: a late reply to the failed
             # press must not be taken as confirmation of the release below.
-            self._write_and_drain(command, released)
+            released = release_report()
+            if released is not None:
+                self._write_and_drain(command, released)
             raise
         finally:
-            self._release(command, released)
+            released = release_report()
+            if released is not None:
+                self._release(command, released)
 
     def _release(self, command: int, released: bytes) -> None:
         interrupt = None

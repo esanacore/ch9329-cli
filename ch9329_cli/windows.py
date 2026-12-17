@@ -34,6 +34,13 @@ def is_foreground(window: int) -> bool:
     return get_foreground() == window
 
 
+def is_mouse_button_down() -> bool:
+    """Whether the left, right or middle mouse button is physically down."""
+    get_state = ctypes.WinDLL("user32").GetAsyncKeyState
+    get_state.restype = wintypes.SHORT
+    return any(get_state(button) < 0 for button in (0x01, 0x02, 0x04))
+
+
 def disable_input_methods() -> None:
     """Turn off input methods (IME) for this thread's windows.
 

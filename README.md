@@ -4,7 +4,7 @@ Read from and drive a CH9329 "Key & Mouse V5" board: a USB plug that looks like
 a keyboard and mouse to one computer, controlled over a serial port by another.
 
 > **Status:** every command works on the real board, with two gaps: `live` has not
-> typed on a second computer yet, and middle click has not been tried. See
+> been used with a second computer yet, and middle click has not been tried. See
 > [docs/findings.md](docs/findings.md).
 
 ```mermaid
@@ -25,7 +25,7 @@ flowchart LR
 | `key COMBO` | Press a combo such as `ctrl+alt+delete` | **Yes** |
 | `mouse-move X Y [--screen WxH]` | Move by an offset, or to a position | **Yes** |
 | `mouse-click [left\|right\|middle]` | Click where the pointer is | **Yes** |
-| `live` | Pass your typing across as you type (Windows) | **Yes** |
+| `live` | Pass your typing and mouse across as you use them (Windows) | **Yes** |
 
 `info` and `read-config` are only harmless in protocol mode. In ASCII or
 transparent mode the chip may type their bytes on the target, so check that the
@@ -143,24 +143,30 @@ ch9329 --port COM5 mouse-click right
 
 ## Live mode
 
-Type on the other computer as if its keyboard were in front of you:
+Use the other computer as if its keyboard and mouse were in front of you:
 
 ```powershell
 ch9329 --port COM5 live
 ```
 
-A small window opens and starts at once, with no `go` prompt. While it says
-**LIVE**, your keys go to the other computer. Click anywhere else to pause (anything
-already typed is still sent), and click the window to carry on. Close it, or press
-Alt+F4, to stop.
+A window opens and starts at once, with no `go` prompt. While it says **LIVE**,
+your keys go to the other computer. The large dark area stands for its screen:
+point, click, drag and scroll there. Make the window bigger for finer control.
+
+Click any other window to pause (anything already typed is still sent), and click
+this one to carry on. Close it, or press Alt+F4, to stop.
 
 - **The board must be in a different computer.** In the same one, every key would
-  come back and be sent again, so `live` checks before each key and refuses.
-- **Windows keeps some keys for itself:** the Windows key, Alt+Tab, Ctrl+Esc,
-  Print Screen and Ctrl+Alt+Delete. Close live mode and use
-  `ch9329 --port COM5 key ctrl+alt+delete` for those.
+  come back and be sent again, so `live` checks before each action and refuses.
+- **Ctrl+Alt+Delete has its own button**, because Windows never passes it on.
+- **Windows keeps some other keys for itself:** the Windows key, Alt+Tab, Ctrl+Esc
+  and Print Screen. Close live mode and use, for example,
+  `ch9329 --port COM5 key win+r` for those.
 - **Keys are tapped, not held.** Holding a key repeats it, but games and shortcuts
-  that need a key kept down will not work, and neither does Shift, Ctrl or Alt alone.
+  that need a key kept down will not work. Nor will Shift, Ctrl or Alt alone, or
+  together with a click.
+- **The mouse covers one screen**, probably the main one if the target has several.
+  Sideways scrolling is not passed on.
 - Both computers need a US layout. Letter case follows the target's Caps Lock.
 - It needs Tk, which the standard Python installer for Windows includes.
 
@@ -187,8 +193,8 @@ ch9329_cli/
 ├── protocol.py   ← frames: build, check, decode (no I/O)
 ├── keymap.py     ← US layout and key names (no I/O)
 ├── device.py     ← serial exchange, command allowlist, always-release
-├── live.py       ← live mode window and key queue
-├── windows.py    ← asks Windows about devices and focus
+├── live.py       ← live mode: window, keys, mouse, sending queue
+├── windows.py    ← asks Windows about devices, focus and buttons
 └── cli.py        ← commands, warnings, confirmation
 scripts/enumerate-usb.ps1   ← lists USB/HID devices and serial ports
 tests/                      ← unit tests plus a simulated chip

@@ -10,5 +10,6 @@
 - `scripts/enumerate-usb.ps1` to record USB devices and serial ports.
 - Tests against a simulated chip, README, findings, and ADR 0001.
 - MIT license.
-- `live`: pass typing to the other computer as you type (Windows, keyboard only).
+- `live`: pass typing and mouse use to the other computer (Windows), with a button
+  for Ctrl+Alt+Delete.
 - Board photos, and the jumper pin layout in the README.

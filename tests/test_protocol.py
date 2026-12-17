@@ -199,3 +199,21 @@ def test_split_relative_move_adds_up_and_fits(move):
     assert (sum(x for x, _ in steps), sum(y for _, y in steps)) == move
     assert all(abs(x) <= 127 and abs(y) <= 127 for x, y in steps)
     assert len(steps) == -(-max(map(abs, move)) // 127)
+
+
+def test_absolute_report_with_a_button_held():
+    report = protocol.absolute_mouse_report(0, 0, 4096, 4096, buttons=1)
+    expected = bytes.fromhex("57 AB 00 04 07 02 01 00 00 00 00 00 10")
+    assert protocol.build_frame(0x04, report) == expected
+
+
+@pytest.mark.parametrize(
+    ("wheel", "byte"), [(1, 0x01), (127, 0x7F), (-1, 0xFF), (-127, 0x81)]
+)
+def test_wheel_byte(wheel, byte):
+    assert protocol.absolute_mouse_report(0, 0, 9, 9, wheel=wheel)[6] == byte
+
+
+def test_wheel_out_of_range_is_refused():
+    with pytest.raises(ValueError, match="wheel"):
+        protocol.absolute_mouse_report(0, 0, 9, 9, wheel=-128)
