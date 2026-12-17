@@ -182,3 +182,71 @@ def test_failures_to_open_the_port_exit_cleanly(monkeypatch, error, code):
 
     monkeypatch.setattr(cli, "open_port", fail)
     assert run("info") == code
+
+
+@pytest.fixture
+def live_mode(monkeypatch):
+    """Windows, with no board plugged into this computer, and no real window."""
+    calls = []
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr(cli, "local_hid_ids", lambda: {(0x1A86, 0x7523)})
+    monkeypatch.setattr(cli, "run_live", lambda chip, here: calls.append(here()))
+    return calls
+
+
+def test_live_starts_when_the_board_is_elsewhere(fake, live_mode):
+    assert run("live") == 0
+    assert live_mode == [False]
+
+
+def test_live_refuses_when_the_board_is_in_this_computer(
+    fake, live_mode, monkeypatch, capsys
+):
+    monkeypatch.setattr(cli, "local_hid_ids", lambda: {(0x1A86, 0xE129)})
+    assert run("live") == 1
+    assert live_mode == [] and fake.injected == []
+    assert "without end" in capsys.readouterr().err
+
+
+def test_live_notices_the_board_moving_to_this_computer(fake, live_mode, monkeypatch):
+    plugged_in = set()
+    monkeypatch.setattr(cli, "local_hid_ids", lambda: plugged_in)
+    seen = []
+
+    def window(chip, board_is_here):
+        seen.append(board_is_here())
+        plugged_in.add((0x1A86, 0xE129))
+        seen.append(board_is_here())
+
+    monkeypatch.setattr(cli, "run_live", window)
+    assert run("live") == 0
+    assert seen == [False, True]
+
+
+def test_live_recognises_a_board_with_a_changed_usb_id(fake, live_mode, monkeypatch):
+    changed = bytes.fromhex("34127856")  # VID 1234, PID 5678
+    fake.config = CONFIG.replace(bytes.fromhex("861A29E1"), changed)
+    monkeypatch.setattr(cli, "local_hid_ids", lambda: {(0x1234, 0x5678)})
+    assert run("live") == 1
+    assert live_mode == []
+
+
+def test_live_refuses_when_windows_cannot_list_devices(fake, live_mode, monkeypatch):
+    def fail():
+        raise OSError("access denied")
+
+    monkeypatch.setattr(cli, "local_hid_ids", fail)
+    assert run("live") == 1
+    assert live_mode == []
+
+
+def test_live_refuses_without_a_target(fake, live_mode):
+    fake.info = bytes(8)
+    assert run("live") == 1
+    assert live_mode == []
+
+
+def test_live_is_windows_only(fake, live_mode, monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    assert run("live") == 1
+    assert fake.sent == []

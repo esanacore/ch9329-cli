@@ -1,8 +1,9 @@
 # Findings
 
 Last updated 2026-12-17. The board enumerates over USB as a CH9329 and answers
-CH9329 commands over serial. Every command works on it.
-Middle click is the only button not tried.
+CH9329 commands over serial. Every command works on it,
+with two gaps: `live` has not typed on a second computer yet, and middle click has
+not been tried.
 
 ## What it is
 
@@ -45,6 +46,8 @@ What the photos show:
 | `key ctrl+a`, `key esc` and `mouse-click right` work on real hardware | Confirmed | The owner saw the selection, and the menu open and close |
 | `mouse-move --screen` works on real hardware | Confirmed | Within 1 pixel, see "Mouse results" |
 | `mouse-click left` works on real hardware | Confirmed | Windows saw the button go down, then up 82 ms later |
+| `live` refuses when the board is in the same computer | Confirmed | Run on the real board, which was plugged into the laptop |
+| `live` types on another computer | **Untested** | Window and keys checked against a simulated chip. Needs a second computer |
 | `mouse-click middle` works on real hardware | **Untested** | Only run against a simulated chip |
 
 ## Answers from the datasheet
@@ -139,6 +142,7 @@ connector did not fit.
 ## Next steps
 
 1. **HUMAN:** look at the chip under low, angled light, without flash, for a marking.
+2. **HUMAN:** plug the board into a second computer and try `live`.
 
 ## Sources
 

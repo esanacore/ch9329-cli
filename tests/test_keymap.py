@@ -4,7 +4,13 @@ import string
 
 import pytest
 
-from ch9329_cli.keymap import MODIFIERS, NAMED_KEYS, parse_combo, text_to_strokes
+from ch9329_cli.keymap import (
+    MODIFIERS,
+    NAMED_KEYS,
+    VIRTUAL_KEYS,
+    parse_combo,
+    text_to_strokes,
+)
 
 SHIFT = 0x02
 
@@ -83,3 +89,36 @@ def test_parse_combo(combo, expected):
 def test_bad_combos_are_rejected(combo):
     with pytest.raises(ValueError):
         parse_combo(combo)
+
+
+@pytest.mark.parametrize(
+    ("virtual_key", "code"),
+    [
+        (0x41, 0x04),  # A
+        (0x5A, 0x1D),  # Z
+        (0x30, 0x27),  # 0
+        (0x31, 0x1E),  # 1
+        (0x0D, 0x28),  # Enter
+        (0x25, 0x50),  # Left
+        (0x26, 0x52),  # Up
+        (0x27, 0x4F),  # Right
+        (0x28, 0x51),  # Down
+        (0x2E, 0x4C),  # Delete
+        (0x70, 0x3A),  # F1
+        (0x7B, 0x45),  # F12
+        (0x60, 0x27),  # keypad 0
+        (0x69, 0x26),  # keypad 9
+        (0xBA, 0x33),  # ;
+        (0xC0, 0x35),  # `
+        (0xDC, 0x31),  # backslash
+        (0xDE, 0x34),  # '
+    ],
+)
+def test_windows_virtual_keys(virtual_key, code):
+    assert VIRTUAL_KEYS[virtual_key] == code
+
+
+def test_live_mode_can_type_every_us_key():
+    reachable = set(VIRTUAL_KEYS.values())
+    assert {code for _, code in text_to_strokes(string.printable[:95])} <= reachable
+    assert set(NAMED_KEYS.values()) <= reachable

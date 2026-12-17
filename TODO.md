@@ -3,10 +3,15 @@
 ## Needs the hardware
 
 - [ ] Look for a chip marking under angled light. None is visible in `docs/photos/`.
+- [ ] Try `live` with the board in a second computer.
+- [ ] See how `live` copes when the target sleeps or restarts. Any error ends it now.
 
 ## Ideas
 
+- [ ] Mouse in live mode.
+- [ ] A button in the live window for Ctrl+Alt+Delete and the Windows key.
 - [ ] Read USB strings (command 0x0A). Read-only, but ask the owner first.
 - [ ] Other keyboard layouts, if a target needs one.
 - [ ] Media keys (command 0x03).
-- [ ] Report the `pych9329` bugs upstream (listed in ADR 0001).
+- [ ] Offer a `pych9329` fix if the maintainer wants one
+  ([issue 1](https://github.com/wevsty/pych9329/issues/1)).

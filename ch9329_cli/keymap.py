@@ -86,6 +86,65 @@ def _build_characters() -> dict[str, Stroke]:
 CHARACTERS = _build_characters()
 
 
+def _build_virtual_keys() -> dict[int, int]:
+    table = {
+        0x08: NAMED_KEYS["backspace"],
+        0x09: NAMED_KEYS["tab"],
+        0x0D: NAMED_KEYS["enter"],
+        0x13: NAMED_KEYS["pause"],
+        0x14: NAMED_KEYS["capslock"],
+        0x1B: NAMED_KEYS["esc"],
+        0x20: NAMED_KEYS["space"],
+        0x21: NAMED_KEYS["pageup"],
+        0x22: NAMED_KEYS["pagedown"],
+        0x23: NAMED_KEYS["end"],
+        0x24: NAMED_KEYS["home"],
+        0x25: NAMED_KEYS["left"],
+        0x26: NAMED_KEYS["up"],
+        0x27: NAMED_KEYS["right"],
+        0x28: NAMED_KEYS["down"],
+        0x2C: NAMED_KEYS["printscreen"],
+        0x2D: NAMED_KEYS["insert"],
+        0x2E: NAMED_KEYS["delete"],
+        0x5D: NAMED_KEYS["menu"],
+        0x6A: 0x55,  # keypad *
+        0x6B: 0x57,  # keypad +
+        0x6D: 0x56,  # keypad -
+        0x6F: 0x54,  # keypad /
+        0x90: NAMED_KEYS["numlock"],
+        0x91: NAMED_KEYS["scrolllock"],
+    }
+    for n in range(1, 13):
+        table[0x6F + n] = NAMED_KEYS[f"f{n}"]
+    # Windows uses the character codes of A-Z and 0-9 for those keys.
+    for character in string.ascii_lowercase + string.digits:
+        table[ord(character.upper())] = CHARACTERS[character][1]
+    # Keypad digits become the main-row ones, which do not depend on the
+    # target's Num Lock.
+    for digit in string.digits:
+        table[0x60 + int(digit)] = CHARACTERS[digit][1]
+    table[0x6E] = CHARACTERS["."][1]
+    for code, character in {
+        0xBA: ";",
+        0xBB: "=",
+        0xBC: ",",
+        0xBD: "-",
+        0xBE: ".",
+        0xBF: "/",
+        0xC0: "`",
+        0xDB: "[",
+        0xDC: "\\",
+        0xDD: "]",
+        0xDE: "'",
+    }.items():
+        table[code] = CHARACTERS[character][1]
+    return table
+
+
+# Windows virtual-key code (US layout) to usage code, for live mode.
+VIRTUAL_KEYS = _build_virtual_keys()
+
+
 def text_to_strokes(text: str) -> list[Stroke]:
     """Convert text to strokes, refusing the whole text if any character is unknown."""
     text = text.replace("\r\n", "\n")

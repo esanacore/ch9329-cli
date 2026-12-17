@@ -18,7 +18,9 @@ from ch9329_cli.device import (
     open_port,
 )
 from ch9329_cli.keymap import parse_combo, text_to_strokes
+from ch9329_cli.live import SameComputerError, run_live
 from ch9329_cli.protocol import Ch9329Error, ProtocolError
+from ch9329_cli.windows import local_hid_ids
 
 NO_REPLY_HELP = """\
 Check, in this order:
@@ -183,6 +185,26 @@ def _cmd_mouse_click(chip: Ch9329, args: argparse.Namespace) -> None:
     )
 
 
+def _cmd_live(chip: Ch9329, args: argparse.Namespace) -> None:
+    if sys.platform != "win32":
+        raise UserError("live mode only works on Windows for now")
+    info, _ = chip.read_info()
+    if not info.usb_connected:
+        raise UserError("the board says no computer is connected to its USB plug")
+    # Ask the board for its USB ID, because it can be changed from the default.
+    config = protocol.decode_config(*chip.read_config_raw())
+    board = (config.vid, config.pid)
+
+    def board_is_here() -> bool:
+        return board in local_hid_ids()
+
+    if board_is_here():
+        raise SameComputerError()
+    print("Live mode is on. Close its window, or press Alt+F4 in it, to stop.")
+    run_live(chip, board_is_here)
+    print("Live mode is off, and everything is released.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the argument parser."""
     parser = argparse.ArgumentParser(
@@ -234,6 +256,11 @@ def build_parser() -> argparse.ArgumentParser:
     click = commands.add_parser("mouse-click", parents=[injection], help="click")
     click.add_argument("button", nargs="?", choices=list(MOUSE_BUTTONS), default="left")
     click.set_defaults(run=_cmd_mouse_click)
+
+    live = commands.add_parser(
+        "live", help="pass your typing to the other computer as you type (Windows)"
+    )
+    live.set_defaults(run=_cmd_live)
     return parser
 
 
