@@ -1,0 +1,5 @@
+{
+  "name": "ch9329-cli",
+  "image": "mcr.microsoft.com/devcontainers/python:3",
+  "postCreateCommand": "git submodule update --init && pip install -e '.[dev]'"
+}

@@ -16,3 +16,12 @@
 - `live`: type the clipboard, wait for a target that restarts, and show its Caps Lock.
 - `live --log`: note when the board starts to answer differently, without any keys.
 - Board photos, and the jumper pin layout in the README.
+- Eric's Engineering Constitution as a submodule, with its checks on GitHub.
+- A demo page, a drawn plate, requirements with traced tests, and a threat model.
+- `scripts/doctor.py` names anything missing from your setup.
+
+### Changed
+
+- The README is shorter. Wiring and jumpers moved to `docs/SETUP.md`, and sending keys
+  and live mode to `docs/COMMAND_REFERENCE.md`.
+- The version number comes from the `VERSION` file.

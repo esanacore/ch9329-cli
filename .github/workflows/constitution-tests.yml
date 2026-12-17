@@ -1,0 +1,66 @@
+name: Constitution Test Runner
+
+# Runs the test command this repository declares in docs/TEST_PLAN.md's
+# "How to Run Tests" section (the "Full suite" line), via the constitution's
+# scripts/run_declared_tests.sh, which ships in the pinned `constitution/`
+# submodule.
+#
+# Runs on Windows, where the tool is used, and on Linux. The oldest supported
+# Python is tested too. No hardware is needed: the tests use a simulated chip.
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  test-runner:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, python: "3.15" }
+          - { os: ubuntu-latest, python: "3.15" }
+          - { os: ubuntu-latest, python: "3.10" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10  # a failing live mode test can leave its thread running
+    steps:
+      - name: Check out repository with submodules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Confirm constitution submodule is present
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -e constitution/scripts/run_declared_tests.sh ]; then
+            echo "::error::No 'constitution/' submodule found (or it is too old to ship the test runner). This repository does not appear to adopt Eric's Engineering Constitution."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install the project
+        shell: bash
+        run: python -m pip install -e ".[dev]"
+
+      - name: Check the environment
+        shell: bash
+        run: python scripts/doctor.py
+
+      - name: Run declared test command
+        shell: bash
+        run: bash constitution/scripts/run_declared_tests.sh --strict .
+
+      - name: Check the coverage floor
+        shell: bash
+        run: |
+          python -m coverage run -m pytest -q
+          python -m coverage report

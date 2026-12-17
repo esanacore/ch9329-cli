@@ -275,6 +275,7 @@ class FakeTk:
         return self
 
     TkVersion = 9.0
+    Event = object  # named in type hints, which Python reads at once before 3.14
 
     def Frame(self, root):
         return self

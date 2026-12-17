@@ -6,7 +6,7 @@ Instance ID:        HID\VID_1A86&PID_E129&MI_00\(hidden)
 Name / class:       HID Keyboard Device / Keyboard (OK)
 Hardware IDs:       HID\VID_1A86&PID_E129&REV_3400&MI_00; HID\VID_1A86&PID_E129&MI_00; HID\VID_1A86&UP:0001_U:0006; HID_DEVICE_SYSTEM_KEYBOARD; HID_DEVICE_UP:0001_U:0006; HID_DEVICE
 Driver maker:       (Standard keyboards)
-USB product string: 
+USB product string:
 HID manufacturer:   WWW.WCH.CN
 HID product:        WCH UART TO KB-MS_V1.4
 
@@ -14,7 +14,7 @@ Instance ID:        HID\VID_1A86&PID_E129&MI_01&COL01\(hidden)
 Name / class:       HID-compliant system controller / HIDClass (OK)
 Hardware IDs:       HID\VID_1A86&PID_E129&REV_3400&MI_01&Col01; HID\VID_1A86&PID_E129&MI_01&Col01; HID\VID_1A86&UP:0001_U:0080; HID_DEVICE_SYSTEM_CONTROL; HID_DEVICE_UP:0001_U:0080; HID_DEVICE
 Driver maker:       (Standard system devices)
-USB product string: 
+USB product string:
 HID manufacturer:   WWW.WCH.CN
 HID product:        WCH UART TO KB-MS_V1.4
 
@@ -22,7 +22,7 @@ Instance ID:        HID\VID_1A86&PID_E129&MI_01&COL02\(hidden)
 Name / class:       HID-compliant consumer control device / HIDClass (OK)
 Hardware IDs:       HID\VID_1A86&PID_E129&REV_3400&MI_01&Col02; HID\VID_1A86&PID_E129&MI_01&Col02; HID\VID_1A86&UP:000C_U:0001; HID_DEVICE_SYSTEM_CONSUMER; HID_DEVICE_UP:000C_U:0001; HID_DEVICE
 Driver maker:       Microsoft
-USB product string: 
+USB product string:
 HID manufacturer:   WWW.WCH.CN
 HID product:        WCH UART TO KB-MS_V1.4
 
@@ -30,7 +30,7 @@ Instance ID:        HID\VID_1A86&PID_E129&MI_02&COL01\(hidden)
 Name / class:       HID-compliant mouse / Mouse (OK)
 Hardware IDs:       HID\VID_1A86&PID_E129&REV_3400&MI_02&Col01; HID\VID_1A86&PID_E129&MI_02&Col01; HID\VID_1A86&UP:0001_U:0002; HID_DEVICE_SYSTEM_MOUSE; HID_DEVICE_UP:0001_U:0002; HID_DEVICE
 Driver maker:       Microsoft
-USB product string: 
+USB product string:
 HID manufacturer:   WWW.WCH.CN
 HID product:        WCH UART TO KB-MS_V1.4
 
@@ -38,7 +38,7 @@ Instance ID:        HID\VID_1A86&PID_E129&MI_02&COL02\(hidden)
 Name / class:       HID-compliant mouse / Mouse (OK)
 Hardware IDs:       HID\VID_1A86&PID_E129&REV_3400&MI_02&Col02; HID\VID_1A86&PID_E129&MI_02&Col02; HID\VID_1A86&UP:0001_U:0002; HID_DEVICE_SYSTEM_MOUSE; HID_DEVICE_UP:0001_U:0002; HID_DEVICE
 Driver maker:       Microsoft
-USB product string: 
+USB product string:
 HID manufacturer:   WWW.WCH.CN
 HID product:        WCH UART TO KB-MS_V1.4
 
@@ -46,7 +46,7 @@ Instance ID:        HID\VID_1A86&PID_E129&MI_03\(hidden)
 Name / class:       HID-compliant vendor-defined device / HIDClass (OK)
 Hardware IDs:       HID\VID_1A86&PID_E129&REV_3400&MI_03; HID\VID_1A86&PID_E129&MI_03; HID\VID_1A86&UP:FFA0_U:0001; HID_DEVICE_UP:FFA0_U:0001; HID_DEVICE_UPR:FF00-FFFF; HID_DEVICE
 Driver maker:       (Standard system devices)
-USB product string: 
+USB product string:
 HID manufacturer:   WWW.WCH.CN
 HID product:        WCH UART TO KB-MS_V1.4
 
@@ -85,5 +85,3 @@ USB product string: WCH UART TO KB-MS_V1.4
 Status FriendlyName           Manufacturer InstanceId
 ------ ------------           ------------ ----------
 OK     USB Serial Port (COM5) FTDI         FTDIBUS\VID_0403+PID_6001+(hidden)\(hidden)
-
-

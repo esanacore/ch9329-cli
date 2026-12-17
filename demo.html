@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ch9329-cli demo</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f4ef; --card: #ffffff; --line: #d5d0c4; --text: #1f2326; --muted: #5b6268; --accent: #0b6e75;
+    /* Code: Solarized Dark, the same in both page themes. */
+    --code-bg: #002b36; --code-line: #073642; --code-text: #93a1a1; --code-dim: #839496;
+    --code-kw: #859900; --code-fn: #268bd2; --code-str: #2aa198; --code-err: #dc322f;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14181a; --card: #1d2326; --line: #343d41; --text: #eceeee; --muted: #a3adb2; --accent: #63c5cc; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: clamp(16px, 4vw, 48px); background: var(--bg); color: var(--text); line-height: 1.55; }
+  main { max-width: 920px; margin: 0 auto; }
+  h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 2.4rem); }
+  h2 { margin: 0 0 8px; font-size: 1rem; }
+  .notice { margin: 20px 0; padding: 12px 16px; border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--card); }
+  .choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+  button { padding: 9px 13px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); font: 0.88rem var(--mono); cursor: pointer; }
+  button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .card { margin: 0 0 16px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  .code { margin: 0; padding: 14px; overflow-x: auto; border: 1px solid var(--code-line); border-radius: 6px; background: var(--code-bg); color: var(--code-text); font: 0.82rem/1.6 var(--mono); }
+  pre.code { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .code b { color: var(--code-fn); font-weight: 400; }
+  .code i { color: var(--code-dim); font-style: normal; }
+  ol.code { list-style: none; }
+  ol.code li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 20px; }
+  .press { color: var(--code-str); } .release { color: var(--code-kw); }
+  details { margin: 0 0 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  summary { cursor: pointer; font-weight: 600; }
+  a { color: var(--accent); } footer { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>ch9329-cli</h1>
+  <p>Type and click on one computer from another, through a small USB board that
+  looks like an ordinary keyboard and mouse.</p>
+
+  <p class="notice"><strong>This is a simulation.</strong> The text and the bytes come from the
+  real tool talking to a simulated board. Nothing is sent from this page. The real thing needs
+  the CH9329 board and a USB serial adapter.</p>
+
+  <div class="choices" id="choices" role="group" aria-label="Choose a command"></div>
+
+  <section class="card" aria-live="polite">
+    <h2>What you see</h2>
+    <pre class="code" id="output"></pre>
+  </section>
+  <section class="card">
+    <h2>What goes to the board</h2>
+    <ol class="code" id="frames"></ol>
+  </section>
+  <section class="card">
+    <h2>What to expect at the other computer</h2>
+    <p id="target" style="margin:0"></p>
+  </section>
+
+  <details>
+    <summary>Why every press is followed by a release</summary>
+    <p>The board keeps a key down until it is told otherwise. If the tool stopped halfway, the
+    other computer would see a stuck key. So it lets go after every press, also after an error or
+    Ctrl+C, and says so if the board does not confirm it.</p>
+  </details>
+  <details>
+    <summary>Why it stops at a damaged reply</summary>
+    <p>A reply with a wrong checksum may come from a different chip or a bad wire. The tool shows
+    the raw bytes and stops instead of guessing.</p>
+  </details>
+  <details>
+    <summary>Live mode</summary>
+    <p>On Windows, <code>live</code> opens a window that passes your keys and mouse on as you use
+    them. It refuses if the board is in the same computer, because every key would come back and
+    be sent again. It has not been used with a second computer yet.</p>
+  </details>
+
+  <footer><p><a href="README.md">README</a> · <a href="docs/SETUP.md">Setup and wiring</a> ·
+  <a href="docs/findings.md">What is confirmed on real hardware</a></p></footer>
+</main>
+
+<!-- Written by scripts/build_demo.py. Do not edit by hand. -->
+<script type="application/json" id="examples">
+[
+ {
+  "command": "info",
+  "output": "Raw reply:       57 AB 00 81 08 34 01 01 00 00 00 00 00 C1\nFirmware:        V1.4\nUSB connected:   yes\nNum Lock:        yes\nCaps Lock:       no\nScroll Lock:     no\nTarget asleep:   no (raw 0x00)\nReserved bytes:  00 00 00 00\n",
+  "frames": [
+   [
+    "57 AB 00 01 00 03",
+    "Ask for status"
+   ]
+  ],
+  "target": "Nothing. This only asks the board how it is."
+ },
+ {
+  "command": "type 'Hi!'",
+  "output": "About to type 3 characters on the computer the board is plugged into.\nIf that is THIS computer, it goes to whichever window has focus.\nOpen Notepad, then type 'go' here to continue: go\nClick into Notepad now. Sending in 5...\nClick into Notepad now. Sending in 4...\nClick into Notepad now. Sending in 3...\nClick into Notepad now. Sending in 2...\nClick into Notepad now. Sending in 1...\nDone, and everything is released.\n",
+  "frames": [
+   [
+    "57 AB 00 01 00 03",
+    "Ask for status"
+   ],
+   [
+    "57 AB 00 02 08 02 00 0B 00 00 00 00 00 19",
+    "Keys: press"
+   ],
+   [
+    "57 AB 00 02 08 00 00 00 00 00 00 00 00 0C",
+    "Keys: let go"
+   ],
+   [
+    "57 AB 00 02 08 00 00 0C 00 00 00 00 00 18",
+    "Keys: press"
+   ],
+   [
+    "57 AB 00 02 08 00 00 00 00 00 00 00 00 0C",
+    "Keys: let go"
+   ],
+   [
+    "57 AB 00 02 08 02 00 1E 00 00 00 00 00 2C",
+    "Keys: press"
+   ],
+   [
+    "57 AB 00 02 08 00 00 00 00 00 00 00 00 0C",
+    "Keys: let go"
+   ]
+  ],
+  "target": "Hi! appears in the focused window."
+ },
+ {
+  "command": "key ctrl+alt+delete",
+  "output": "About to press ctrl+alt+delete on the computer the board is plugged into.\nIf that is THIS computer, it goes to whichever window has focus.\nOpen Notepad, then type 'go' here to continue: go\nClick into Notepad now. Sending in 5...\nClick into Notepad now. Sending in 4...\nClick into Notepad now. Sending in 3...\nClick into Notepad now. Sending in 2...\nClick into Notepad now. Sending in 1...\nDone, and everything is released.\n",
+  "frames": [
+   [
+    "57 AB 00 01 00 03",
+    "Ask for status"
+   ],
+   [
+    "57 AB 00 02 08 05 00 4C 00 00 00 00 00 5D",
+    "Keys: press"
+   ],
+   [
+    "57 AB 00 02 08 00 00 00 00 00 00 00 00 0C",
+    "Keys: let go"
+   ]
+  ],
+  "target": "The Windows security screen opens."
+ },
+ {
+  "command": "mouse-move 960 540 --screen 1920x1080",
+  "output": "About to move the mouse to (960, 540) on the computer the board is plugged into.\nIf that is THIS computer, it goes to whichever window has focus.\nOpen Notepad, then type 'go' here to continue: go\nClick into Notepad now. Sending in 5...\nClick into Notepad now. Sending in 4...\nClick into Notepad now. Sending in 3...\nClick into Notepad now. Sending in 2...\nClick into Notepad now. Sending in 1...\nDone, and everything is released.\n",
+  "frames": [
+   [
+    "57 AB 00 01 00 03",
+    "Ask for status"
+   ],
+   [
+    "57 AB 00 04 07 02 00 00 08 00 08 00 1F",
+    "Mouse: move"
+   ]
+  ],
+  "target": "The pointer jumps to the middle of the screen."
+ },
+ {
+  "command": "mouse-click right",
+  "output": "About to click the right button on the computer the board is plugged into.\nIf that is THIS computer, it goes to whichever window has focus.\nOpen Notepad, then type 'go' here to continue: go\nClick into Notepad now. Sending in 5...\nClick into Notepad now. Sending in 4...\nClick into Notepad now. Sending in 3...\nClick into Notepad now. Sending in 2...\nClick into Notepad now. Sending in 1...\nDone, and everything is released.\n",
+  "frames": [
+   [
+    "57 AB 00 01 00 03",
+    "Ask for status"
+   ],
+   [
+    "57 AB 00 05 05 01 02 00 00 00 0F",
+    "Mouse: press"
+   ],
+   [
+    "57 AB 00 05 05 01 00 00 00 00 0D",
+    "Mouse: let go"
+   ]
+  ],
+  "target": "A menu opens where the pointer is."
+ },
+ {
+  "command": "key enter   (damaged reply)",
+  "output": "About to press enter on the computer the board is plugged into.\nIf that is THIS computer, it goes to whichever window has focus.\nOpen Notepad, then type 'go' here to continue: go\nClick into Notepad now. Sending in 5...\nClick into Notepad now. Sending in 4...\nClick into Notepad now. Sending in 3...\nClick into Notepad now. Sending in 2...\nClick into Notepad now. Sending in 1...\nUnexpected reply: checksum is FF, expected 85\nRaw bytes: 57 AB 00 82 01 00 FF\nStopped. This may not be a CH9329.\n",
+  "frames": [
+   [
+    "57 AB 00 01 00 03",
+    "Ask for status"
+   ],
+   [
+    "57 AB 00 02 08 00 00 28 00 00 00 00 00 34",
+    "Keys: press"
+   ],
+   [
+    "57 AB 00 02 08 00 00 00 00 00 00 00 00 0C",
+    "Keys: let go"
+   ],
+   [
+    "57 AB 00 02 08 00 00 00 00 00 00 00 00 0C",
+    "Keys: let go"
+   ]
+  ],
+  "target": "Enter may have been pressed anyway, so look before you try again. The reply is damaged, so the tool stops and shows it."
+ },
+ {
+  "command": "live",
+  "output": "Error: the board's USB plug is in this computer. Every key would come back and be sent again, without end. Plug the board into the other computer and keep only the serial adapter here.\n",
+  "frames": [
+   [
+    "57 AB 00 01 00 03",
+    "Ask for status"
+   ],
+   [
+    "57 AB 00 08 00 0A",
+    "Ask for the config"
+   ]
+  ],
+  "target": "Nothing. The board is in this same computer, so it refuses."
+ }
+]
+</script>
+<script>
+  const examples = JSON.parse(document.getElementById("examples").textContent);
+  const byId = (id) => document.getElementById(id);
+
+  function element(name, text, className) {
+    const node = document.createElement(name);
+    node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function show(index) {
+    const example = examples[index];
+    [...byId("choices").children].forEach((button, i) => button.setAttribute("aria-pressed", i === index));
+    byId("output").replaceChildren(
+      element("i", "PS> "), element("b", `ch9329 --port COM5 ${example.command}\n`), example.output);
+    byId("frames").replaceChildren(...example.frames.map(([bytes, meaning]) => {
+      const row = document.createElement("li");
+      const kind = meaning.endsWith("press") ? "press" : meaning.endsWith("let go") ? "release" : "";
+      row.append(element("span", bytes), element("span", meaning, kind));
+      return row;
+    }));
+    byId("target").textContent = example.target;
+  }
+
+  byId("choices").replaceChildren(...examples.map((example, index) => {
+    const button = element("button", example.command);
+    button.type = "button";
+    button.addEventListener("click", () => show(index));
+    return button;
+  }));
+  show(1);
+</script>
+</body>
+</html>

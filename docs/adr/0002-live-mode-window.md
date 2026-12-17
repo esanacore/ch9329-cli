@@ -1,6 +1,14 @@
 # ADR 0002: Live mode uses its own window and taps keys
 
-Status: Accepted (2026-12-17)
+Status: Accepted
+
+Date: 2026-12-17
+
+## Relationships
+
+- Extends: none
+- Supersedes: none
+- Related: [ADR 0003](0003-live-mode-mouse.md)
 
 ## Context
 

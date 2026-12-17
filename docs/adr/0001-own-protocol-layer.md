@@ -1,6 +1,14 @@
 # ADR 0001: Write a small protocol layer instead of wrapping a library
 
-Status: Accepted (2026-12-17)
+Status: Accepted
+
+Date: 2026-12-17
+
+## Relationships
+
+- Extends: none
+- Supersedes: none
+- Related: none
 
 ## Context
 

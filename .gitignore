@@ -6,6 +6,20 @@ build/
 *.log
 dist/
 .gstack/
+.coverage
+.ruff_cache/
+.constitution-bootstrap/
+
+# Never commit credentials.
+.env
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+credentials.json
+.netrc
+*.tfstate
 
 # Full device listings with serial numbers. Never commit these.
 private/

@@ -1,6 +1,14 @@
 # ADR 0003: The live mode mouse uses positions on a pad
 
-Status: Accepted (2026-12-17)
+Status: Accepted
+
+Date: 2026-12-17
+
+## Relationships
+
+- Extends: [ADR 0002](0002-live-mode-window.md)
+- Supersedes: none
+- Related: none
 
 ## Context
 
