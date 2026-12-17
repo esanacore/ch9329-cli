@@ -21,14 +21,20 @@ let go.
 
 **Refuse to run if the board is in the same computer.** A sent key would come back
 as a new key press and be sent again, without end. The board's USB ID, read from
-its config, is looked up in the Windows device list before every key. If the lookup
-fails, nothing is sent.
+its config, is looked up in the Windows device list when an action is queued and
+again right before it is sent. If the lookup fails, nothing is sent.
+
+**Wait for a board that stops answering.** A restart of the target is a normal part
+of using it. Live mode asks for the board's status every second, and lets go of every
+key and button before it carries on. Actions made meanwhile are dropped, because the
+screen they were meant for is gone. It still stops for a reply that makes no sense,
+an unplugged adapter, or five rejections in a row while the target is there.
 
 ## Consequences
 
 - Windows only for now, because the key codes and the device lookup are.
 - Keys that must be kept down do not work, and neither does a modifier
-  alone. The Windows key has a button that taps it.
+  alone. Keys that Windows keeps for itself have buttons instead.
 - Repeats the board cannot keep up with are dropped, so a held Backspace stops
   when it is let go. Separate key presses are always kept, so a fast burst can
   still be going out just after the focus moves. The window says so.

@@ -43,6 +43,12 @@ class NoReplyError(Ch9329Error):
 class ReleaseError(Ch9329Error):
     """A press was sent but the release was never confirmed."""
 
+    def __init__(self) -> None:
+        super().__init__(
+            "the release was not confirmed, so a key or button may be stuck down. "
+            "Unplug the board's USB plug to clear it."
+        )
+
 
 def open_port(port: str, baud: int) -> serial.Serial:
     """Open ``port`` as 8N1 with the timeouts this module relies on."""
@@ -55,15 +61,22 @@ class Ch9329:
     def __init__(self, port: serial.Serial):
         self._port = port
         self._modifiers = 0  # modifier keys held down by mouse_session
+        # Two plain records, because one error can hide another on its way out:
+        # the commands whose keys or buttons may still be down, and the raw
+        # bytes of every reply that made no sense.
+        self.may_be_down: set[int] = set()
+        self.strange_replies: list[bytes] = []
 
     def read_info(self) -> tuple[protocol.ChipInfo, bytes]:
         """Return the decoded chip info and the raw reply."""
-        data, raw = self._exchange(protocol.CMD_GET_INFO)
-        return protocol.decode_info(data, raw), raw
+        with self._strange_replies_noted():
+            data, raw = self._exchange(protocol.CMD_GET_INFO)
+            return protocol.decode_info(data, raw), raw
 
     def read_config_raw(self) -> tuple[bytes, bytes]:
         """Return the config data and the raw reply, not yet decoded."""
-        return self._exchange(protocol.CMD_READ_CONFIG)
+        with self._strange_replies_noted():
+            return self._exchange(protocol.CMD_READ_CONFIG)
 
     def press_keys(self, modifiers: int, keys: tuple[int, ...]) -> None:
         """Press a combination once, then release everything."""
@@ -96,6 +109,21 @@ class Ch9329:
         ):
             self._send_report(protocol.CMD_MOUSE_RELATIVE, report)
             time.sleep(CLICK_HOLD_S)
+
+    def release_everything(self, x: int, y: int) -> None:
+        """Let go of every key and button. The pointer goes to (x, y) on the grid.
+
+        For when an earlier release could not be confirmed. The mouse report has
+        to carry a position, so the caller passes the last one used.
+        """
+        grid = protocol.ABSOLUTE_RANGE
+        try:
+            self._release(protocol.CMD_KEYBOARD, protocol.keyboard_report())
+        finally:
+            self._release(
+                protocol.CMD_MOUSE_ABSOLUTE,
+                protocol.absolute_mouse_report(x, y, grid, grid),
+            )
 
     @contextmanager
     def mouse_session(self) -> Iterator[Callable[[int, int, int, int, int], None]]:
@@ -168,6 +196,7 @@ class Ch9329:
     def _release(self, command: int, released: bytes) -> None:
         interrupt = None
         failure = None
+        strange = None
         for _ in range(RELEASE_ATTEMPTS):
             try:
                 self._send_report(command, released)
@@ -178,13 +207,14 @@ class Ch9329:
                 interrupt = error  # finish releasing, then honour Ctrl+C
             except Exception as error:  # whatever went wrong, keep trying to release
                 failure = failure or error
+                if isinstance(error, ProtocolError):
+                    strange = error
         else:
-            raise ReleaseError(
-                "the release was not confirmed, so a key or button may be stuck down. "
-                "Unplug the board's USB plug to clear it."
-            ) from failure
+            raise ReleaseError() from failure
         if interrupt is not None:
             raise interrupt
+        if strange is not None:
+            raise strange  # released after all, but a strange reply is never ignored
 
     def _write_and_drain(self, command: int, report: bytes) -> None:
         # The confirmed release that follows will report a dead port. The wait
@@ -195,8 +225,22 @@ class Ch9329:
             self._port.read(protocol.MAX_DATA_LENGTH)
 
     def _send_report(self, command: int, report: bytes) -> None:
-        data, raw = self._exchange(command, report)
-        protocol.check_status(command, data, raw)
+        holds = protocol.holds_something(command, report)
+        if holds:
+            self.may_be_down.add(command)
+        with self._strange_replies_noted():
+            data, raw = self._exchange(command, report)
+            protocol.check_status(command, data, raw)
+        if not holds:
+            self.may_be_down.discard(command)
+
+    @contextmanager
+    def _strange_replies_noted(self) -> Iterator[None]:
+        try:
+            yield
+        except ProtocolError as error:
+            self.strange_replies.append(error.raw)
+            raise
 
     def _exchange(self, command: int, data: bytes = b"") -> tuple[bytes, bytes]:
         """Send one command and return (reply data, raw reply)."""

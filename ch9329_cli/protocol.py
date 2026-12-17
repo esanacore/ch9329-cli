@@ -260,6 +260,13 @@ def keyboard_report(modifiers: int = 0, keys: tuple[int, ...] = ()) -> bytes:
     return bytes([modifiers, 0x00, *keys]).ljust(8, b"\x00")
 
 
+def holds_something(command: int, report: bytes) -> bool:
+    """Whether a report leaves a key or a mouse button down on the target."""
+    if command == CMD_KEYBOARD:
+        return any(report)
+    return report[1] != 0  # the buttons, in both kinds of mouse report
+
+
 def relative_mouse_report(buttons: int = 0, dx: int = 0, dy: int = 0) -> bytes:
     """Return the 5-byte relative mouse report. Positive is right and down."""
     if max(abs(dx), abs(dy)) > MAX_RELATIVE_STEP:

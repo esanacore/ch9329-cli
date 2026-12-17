@@ -16,14 +16,15 @@ Dragging needs a button to stay down, which the rest of this tool avoids.
 goes to the matching position. Offsets would have needed the mouse to be captured
 in the window, with a key to free it, and would drift.
 
-**Buttons may be held, and are let go in four cases:** on button-up, when the window
-loses focus, when Windows says no button is physically down, and when live mode
-ends for any reason. The last one is enforced in `device.py`, not in the window.
+**Buttons may be held, and are let go in five cases:** on button-up, when the window
+loses focus, when Windows says no button is physically down, when the board stops
+answering or rejects something, and when live mode ends for any reason. The last two
+are enforced in `device.py`, not in the window. A drag cut short is not resumed.
 
 **Shift, Ctrl and Alt are held only along with a mouse button**, or for a single
 scroll step. Ctrl+click needs the key down before the click and up after it, which
 tapping cannot do. Plain movement never holds them. They are let go right
-after the button, in the same four cases. Letting go of Ctrl first would turn a
+after the button, in the same five cases. Letting go of Ctrl first would turn a
 copy into a move.
 
 **Waiting movements are replaced by the newest one.** A mouse reports far more often

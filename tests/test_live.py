@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+import serial
+
 from ch9329_cli import device, live
 from ch9329_cli.device import Ch9329, NoReplyError, ReleaseError
 from ch9329_cli.keymap import ALT, CTRL, SHIFT, WIN
@@ -20,7 +22,9 @@ from ch9329_cli.live import (
     SameComputerError,
 )
 
-from fake_chip import FakeChip
+from ch9329_cli.protocol import ChipError, ProtocolError
+
+from fake_chip import FakeChip, frame
 
 VK_A, VK_B, VK_BACKSPACE, VK_SHIFT = 0x41, 0x42, 0x08, 0x10
 A, B, BACKSPACE = 0x04, 0x05, 0x2A
@@ -32,10 +36,18 @@ class RecordingSender:
     def __init__(self):
         self.busy = False
         self.typing = False
+        self.away = False
         self.strokes = []
 
     def send(self, action):
-        self.strokes.append(action)
+        if not self.away:
+            self.strokes.append(action)
+        return not self.away
+
+
+@pytest.fixture(autouse=True)
+def quick_retries(monkeypatch):
+    monkeypatch.setattr(live, "RETRY_S", 0.01)
 
 
 @pytest.fixture
@@ -111,10 +123,21 @@ def reports(fake):
     return [raw[7] for raw in fake.injected]
 
 
-def wait_until_sent(sender):
+def wait_for(condition):
     deadline = time.monotonic() + 5
-    while sender.busy:
+    while not condition():
         assert time.monotonic() < deadline
+
+
+def outcome(sender, chip):
+    """What run_live would raise once the sender has stopped."""
+    sender._thread.join(5)
+    assert not sender._thread.is_alive()
+    return live._what_to_report(chip, sender.error)
+
+
+def wait_until_sent(sender):
+    wait_for(lambda: not sender.busy)
 
 
 def test_stops_before_sending_if_the_board_moves_to_this_computer():
@@ -161,29 +184,20 @@ def test_closing_finishes_the_current_key_and_drops_the_rest(monkeypatch):
     assert reports(fake) == [A, 0]
 
 
-def test_sender_stops_at_the_first_error():
+def test_a_board_that_stays_silent_is_reported_on_closing(monkeypatch):
     fake = FakeChip()
-    fake.script = [b""]
-    sender = LiveSender(Ch9329(fake), lambda: False)
-    sender.send((0, A))
-    sender.send((0, B))
-    sender._thread.join(5)
-    sender.close()
-    assert isinstance(sender.error, NoReplyError)
-    assert reports(fake) == [A, 0, 0]
-
-
-def test_a_board_error_ends_live_mode(monkeypatch):
-    fake = FakeChip()
-    fake.script = [b""]
+    fake.script = [b"", None, None] + [b""] * 10000
 
     def window(sender, should_stop):
         sender.send((0, A))
-        sender._thread.join(5)
+        wait_for(lambda: sender.away)
+        sender.send((0, B))
+        assert not should_stop()
 
     monkeypatch.setattr(live, "_show_window", window)
     with pytest.raises(NoReplyError):
         live.run_live(Ch9329(fake), lambda: False)
+    assert reports(fake) == [A, 0, 0]
 
 
 def test_a_window_error_still_stops_the_sender(monkeypatch):
@@ -203,11 +217,11 @@ def test_a_window_error_still_stops_the_sender(monkeypatch):
 def test_a_key_that_may_be_stuck_is_always_reported(monkeypatch, ending):
     monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
     fake = FakeChip()
-    fake.script = [None, b"", b"", b""]
+    fake.script = [None] + [b""] * 10000
 
     def window(sender, should_stop):
         sender.send((0, A))
-        sender._thread.join(5)
+        wait_for(lambda: sender.away)
         if ending is not None:
             raise ending
 
@@ -248,6 +262,8 @@ class FakeTk:
         self.script = script
         self.handlers = {}
         self.labels = []
+        self.buttons = {}
+        self.clipboard = None
         self.timers = {}
         self.running = False
         self.destroyed = False
@@ -275,13 +291,32 @@ class FakeTk:
 
     def Button(self, root, **options):
         self.handlers[options["text"]] = lambda event: options["command"]()
-        return SimpleNamespace(pack=self.pack)
+        button = SimpleNamespace(pack=self.pack, config=options.update)
+        self.buttons[options["text"]] = options
+        return button
+
+    class TclError(Exception):
+        pass
+
+    def clipboard_get(self):
+        if self.clipboard is None:
+            raise self.TclError("no text")
+        return self.clipboard
 
     # The window
     def title(self, text):
         pass
 
     geometry = title
+
+    def update_idletasks(self):
+        pass
+
+    def minsize(self, width, height):
+        pass
+
+    def winfo_reqwidth(self):
+        return 600
 
     def focus_force(self):
         pass
@@ -375,7 +410,13 @@ def test_alt_f4_closes_the_window_and_is_not_sent(show, sender):
 
 @pytest.mark.parametrize(
     ("button", "stroke"),
-    [("Send Ctrl+Alt+Delete", (CTRL | ALT, 0x4C)), ("Send Windows key", (WIN, 0))],
+    [
+        ("Windows key", (WIN, 0)),
+        ("Alt+Tab", (ALT, 0x2B)),
+        ("Print Screen", (0, 0x46)),
+        ("Task Manager", (CTRL | SHIFT, 0x29)),
+        ("Ctrl+Alt+Delete", (CTRL | ALT, 0x4C)),
+    ],
 )
 def test_each_button_sends_its_own_keys(show, sender, button, stroke):
     show(lambda tk: tk.fire(button))
@@ -385,10 +426,93 @@ def test_each_button_sends_its_own_keys(show, sender, button, stroke):
 def test_the_windows_key_is_pressed_alone_and_let_go():
     fake = FakeChip()
     sender = LiveSender(Ch9329(fake), lambda: False)
-    sender.send(live.BUTTONS["Send Windows key"])
+    sender.send(live.BUTTONS["Windows key"])
     wait_until_sent(sender)
     sender.close()
     assert [raw[5:-1] for raw in fake.injected] == [b"\x08" + bytes(7), bytes(8)]
+
+
+def test_win_and_the_next_key(sender, keyboard):
+    keyboard.win_next = True
+    keyboard.key_down(VK_SHIFT, 0)  # Win+Shift+A: Shift alone does not use it up
+    assert not keyboard.key_down(0xE7, 0)  # nor does an unknown key
+    keyboard.key_down(VK_A, 0x0001)
+    for _ in range(3):
+        keyboard.key_down(VK_A, 0x0001)  # held a little too long
+    assert sender.strokes == [(WIN | SHIFT, A)]
+    keyboard.key_up(VK_A)
+    for _ in range(2):
+        keyboard.key_down(VK_A, 0)
+    assert sender.strokes[1:] == [(0, A)] * 2
+
+
+def test_losing_focus_cancels_win_and_the_next_key(sender, keyboard):
+    keyboard.win_next = True
+    keyboard.focus_lost()
+    keyboard.key_down(VK_A, 0)
+    assert sender.strokes == [(0, A)]
+
+
+def test_the_win_button_stays_in_until_a_key_is_pressed(show, sender):
+    def script(tk):
+        button, note = tk.buttons[live.WIN_NEXT], tk.labels[-1].options
+        assert button["relief"] == "raised"
+        tk.fire(live.WIN_NEXT)
+        tk.fire("<KeyPress>", keycode=VK_SHIFT)
+        assert (button["relief"], note["text"]) == ("sunken", live.WIN_NEXT_HELP)
+        tk.fire("<KeyPress>", keycode=VK_A)
+        assert (button["relief"], note["text"]) == ("raised", live.HELP)
+        for cancel in (live.WIN_NEXT, "<FocusOut>"):
+            tk.fire(live.WIN_NEXT)
+            tk.fire(cancel)
+            assert (button["relief"], note["text"]) == ("raised", live.HELP)
+        tk.fire("<KeyPress>", keycode=VK_B)
+
+    show(script)
+    assert sender.strokes == [(WIN, A), (0, B)]
+
+
+def test_the_clipboard_is_typed(show, sender):
+    def script(tk):
+        button = tk.buttons[live.TYPE_CLIPBOARD]
+        tk.clipboard = "aB\n"
+        tk.fire(live.TYPE_CLIPBOARD)
+        text = sender.strokes[0]
+        assert text.strokes == [(0, A), (SHIFT, B), (0, 0x28)]
+        assert tk.labels[0].options["text"] == "TYPING: 3 characters left"
+        assert button["text"] == live.STOP_TYPING
+        text.left = 0
+        tk.tick()
+        assert (tk.status, button["text"]) == ("LIVE", live.TYPE_CLIPBOARD)
+
+    show(script)
+
+
+def test_a_second_click_stops_typing(show, sender):
+    def script(tk):
+        tk.clipboard = "ab"
+        tk.fire(live.TYPE_CLIPBOARD)
+        tk.fire(live.TYPE_CLIPBOARD)
+        assert tk.status == "LIVE"
+
+    show(script)
+    assert len(sender.strokes) == 1
+    assert sender.strokes[0].stopped
+
+
+@pytest.mark.parametrize(
+    ("clipboard", "message"),
+    [(None, live.NO_TEXT), ("", live.NO_TEXT), ("a\u20ac", "Nothing was typed: no US")],
+)
+def test_a_clipboard_that_cannot_be_typed(show, sender, clipboard, message):
+    def script(tk):
+        tk.clipboard = clipboard
+        tk.fire(live.TYPE_CLIPBOARD)
+        assert tk.labels[-1].options["text"].startswith(message)
+        assert tk.status == "LIVE"
+
+    show(script)
+    assert sender.strokes == []
 
 
 def test_the_close_button_stops_the_loop(show):
@@ -627,9 +751,10 @@ def test_a_key_error_during_a_drag_lets_go_of_the_button():
     sender = LiveSender(Ch9329(fake), lambda: False)
     sender.send(MouseState(7, 9, 1, button_changed=True))
     sender.send((0, A))
-    sender._thread.join(5)
+    # Two presses, four frames to let go, then two more to make sure.
+    wait_for(lambda: len(fake.injected) >= 8 and not sender.busy)
     sender.close()
-    assert isinstance(sender.error, NoReplyError)
+    assert sender.error is None
     assert fake.injected[-1][3] == 0x04 and fake.injected[-1][6] == 0
 
 
@@ -889,3 +1014,490 @@ def test_losing_focus_before_any_drag_movement_keeps_the_order(sender, mouse):
     mouse.button_down(1, 0x0004)
     mouse.set_live(False)
     assert sender.strokes[-1] == MouseState(0, 0, modifiers=CTRL, button_changed=True)
+
+
+def typed(fake):
+    """The (modifiers, key) pairs pressed, without the releases."""
+    frames = [raw for raw in fake.injected if raw[3] == 0x02]
+    return [(raw[5], raw[7]) for raw in frames if raw[5] or raw[7]]
+
+
+@pytest.mark.parametrize(
+    ("locks", "pressed"),
+    [
+        (0x00, [(0, A), (SHIFT, B), (SHIFT, 0x1E)]),
+        (0x02, [(SHIFT, A), (0, B), (SHIFT, 0x1E)]),  # Caps Lock is on
+    ],
+)
+def test_text_comes_out_right_whatever_caps_lock_is(monkeypatch, locks, pressed):
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    fake = FakeChip(info=bytes([0x38, 0x01, locks, 0, 0, 0, 0, 0]))
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    text = live.Text([(0, A), (SHIFT, B), (SHIFT, 0x1E)])
+    sender.send(text)
+    wait_until_sent(sender)
+    sender.close()
+    assert typed(fake) == pressed
+    assert text.left == 0
+
+
+@pytest.mark.parametrize("how", ["stopped", "closed", "board moved here"])
+def test_typing_a_text_can_be_cut_short(monkeypatch, how):
+    here = [False]
+    closers = []
+
+    def hold(seconds):
+        assert sender.typing
+        if text.left == 2:
+            if how == "stopped":
+                text.stopped = True
+            elif how == "closed":
+                closers.append(threading.Thread(target=sender.close))
+                closers[0].start()
+                wait_for(lambda: sender._stopping)
+            else:
+                here[0] = True
+
+    monkeypatch.setattr(device.time, "sleep", hold)
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: here[0])
+    text = live.Text([(0, A)] * 3)
+    sender.send(text)
+    if how == "stopped":
+        wait_until_sent(sender)
+        assert sender.error is None
+        sender.close()
+    sender._thread.join(5)
+    assert typed(fake) == [(0, A)] * 2
+    assert isinstance(sender.error, SameComputerError) == (how == "board moved here")
+
+
+def test_a_waiting_action_is_not_sent_if_the_board_moves_here(monkeypatch):
+    here = [False]
+
+    def hold(seconds):
+        sender.send((0, B))
+        here[0] = True
+
+    monkeypatch.setattr(device.time, "sleep", hold)
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: here[0])
+    sender.send((0, A))
+    sender._thread.join(5)
+    assert isinstance(sender.error, SameComputerError)
+    assert typed(fake) == [(0, A)]
+
+
+DISCONNECTED = bytes([0x38, 0x00, 0, 0, 0, 0, 0, 0])
+ASLEEP = bytes([0x38, 0x01, 0, 0x03, 0, 0, 0, 0])
+
+
+def rejection(command):
+    return frame(command | 0xC0, b"\xe6")
+
+
+class Target:
+    """Says how the board answers while the target is gone, then brings it back."""
+
+    def __init__(self, fake, answer):
+        self.fake, self.answer, self.normal = fake, answer, fake._reply
+        self.gone = False
+        fake._reply = self.reply
+
+    def reply(self, raw):
+        if not self.gone:
+            return self.normal(raw)
+        answer = self.answer(raw[3])
+        return self.normal(raw) if answer is None else answer
+
+
+def silent(command):
+    return b""
+
+
+def rejecting(command):
+    return rejection(command) if command in (0x02, 0x04) else None
+
+
+def unplugged(command):
+    return rejecting(command) or frame(0x81, DISCONNECTED)
+
+
+def asleep(command):
+    return rejecting(command) or frame(0x81, ASLEEP)
+
+
+@pytest.mark.parametrize("answer", [silent, unplugged, asleep])
+def test_carries_on_when_the_target_comes_back(monkeypatch, answer):
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    fake = FakeChip()
+    target = Target(fake, answer)
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send(MouseState(7, 9, 1, modifiers=CTRL, button_changed=True))
+    wait_until_sent(sender)
+    target.gone = True
+    sender.send((0, A))
+    wait_for(lambda: sender.away)
+    sender.send((0, B))  # dropped, not saved up
+    polls = len(fake.sent)
+    wait_for(lambda: len(fake.sent) > polls + 2 * live.MAX_REJECTIONS * 3)
+    assert sender.away and sender.error is None
+    if answer is unplugged:  # only asks while there is nobody to let go for
+        assert all(raw[3] == 0x01 for raw in fake.sent[polls:])
+    del fake.sent[:]
+    target.gone = False
+    wait_for(lambda: not sender.away)
+    keyboard_up, mouse_up = fake.injected[-2:]
+    assert keyboard_up == frame(0x02, bytes(8))
+    assert mouse_up == frame(0x04, bytes([0x02, 0, 7, 0, 9, 0, 0]))
+    sender.send((0, 0x06))
+    wait_until_sent(sender)
+    sender.close()
+    assert sender.error is None
+    assert typed(fake) == [(0, 0x06)]
+
+
+def test_gives_up_if_the_board_keeps_rejecting_a_target_that_is_there():
+    fake = FakeChip()
+    Target(fake, rejecting).gone = True
+    chip = Ch9329(fake)
+    sender = LiveSender(chip, lambda: False)
+    sender.send(MouseState(1, 1))
+    assert isinstance(outcome(sender, chip), ChipError)
+
+
+def test_rejections_far_apart_do_not_add_up(monkeypatch):
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    for _ in range(live.MAX_REJECTIONS + 2):
+        fake.script = [rejection(0x04)]
+        sender.send(MouseState(1, 1))
+        wait_for(lambda: not fake.script and not sender.away and not sender.busy)
+        sender.send(MouseState(2, 2))
+        wait_until_sent(sender)
+    sender.close()
+    assert sender.error is None
+
+
+@pytest.mark.parametrize("stuck", [True, False])
+@pytest.mark.parametrize("trouble", ["board moved here", "garbage"])
+def test_trouble_while_waiting_ends_live_mode(monkeypatch, stuck, trouble):
+    """A warning about a stuck key must survive whatever happens next."""
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    here = [False]
+    fake = FakeChip()
+    target = Target(fake, silent)
+    fake.script = [None] + [b""] * 4 if stuck else [b""]
+
+    def answer(command):
+        if command != 0x01:
+            return b"" if stuck else None
+        here[0] = trouble == "board moved here"
+        return b"garbage" if trouble == "garbage" else None
+
+    target.answer, target.gone = answer, True
+    chip = Ch9329(fake)
+    sender = LiveSender(chip, lambda: here[0])
+    sender.send((0, A))
+    error = outcome(sender, chip)
+    if stuck:
+        assert isinstance(error, ReleaseError)
+        error = error.__cause__
+    other = SameComputerError if trouble == "board moved here" else ProtocolError
+    assert isinstance(error, other)
+    assert bool(chip.strange_replies) == (trouble == "garbage")
+
+
+def test_an_unplugged_adapter_ends_live_mode():
+    fake = FakeChip()
+    fake.script = [serial.SerialException("gone")] * 9
+    chip = Ch9329(fake)
+    sender = LiveSender(chip, lambda: False)
+    sender.send((0, A))
+    error = outcome(sender, chip)
+    assert isinstance(error, ReleaseError)
+    assert isinstance(error.__cause__, serial.SerialException)
+
+
+def test_window_shows_the_wait_and_forgets_an_interrupted_drag(show, sender):
+    def script(tk):
+        tk.clipboard = "ab"
+        tk.fire(live.TYPE_CLIPBOARD)
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=1)
+        sender.away = True
+        tk.tick()
+        assert tk.status == "WAITING"
+        assert tk.buttons[live.TYPE_CLIPBOARD]["text"] == live.TYPE_CLIPBOARD
+        message = "Cut off: about 2 characters were not typed."
+        assert tk.labels[-1].options["text"] == message
+        sender.away = False
+        tk.fire("pad <Motion>", x=100, y=50)
+        assert tk.status == "LIVE"
+
+    show(script)
+    assert sender.strokes[-1] == MouseState(4095, 4095)
+
+
+def test_what_was_waiting_when_the_board_went_silent_is_dropped(monkeypatch):
+    fake = FakeChip()
+    target = Target(fake, silent)
+
+    def hold(seconds):
+        sender.send((0, B))
+        target.gone = True
+
+    monkeypatch.setattr(device.time, "sleep", hold)
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send((0, A))
+    wait_for(lambda: sender.away)
+    target.gone = False
+    wait_for(lambda: not sender.away)
+    wait_until_sent(sender)
+    sender.close()
+    assert typed(fake) == [(0, A)]
+
+
+def test_a_key_already_held_does_not_use_up_the_windows_key(sender, keyboard):
+    keyboard.key_down(VK_A, 0)
+    keyboard.win_next = True
+    keyboard.key_down(VK_A, 0)
+    keyboard.key_down(VK_B, 0)
+    assert sender.strokes == [(0, A), (WIN, B)]
+
+
+GARBAGE = b"garbage!!"
+
+
+@pytest.mark.parametrize(
+    ("replies", "stuck"),
+    [
+        ([frame(0x82, b"\x00")[:3], b"", b"", b"", b""], True),  # lost power mid-reply
+        ([GARBAGE, b"", b"", b"", b""], True),
+        ([None, GARBAGE, GARBAGE, GARBAGE], True),
+        ([None, b"", GARBAGE, b""], True),
+        ([None, rejection(0x02), b"", GARBAGE], True),
+        ([GARBAGE], False),
+        ([None, GARBAGE], False),  # the second try works
+        # Nothing is held after the press, then letting go again gets garbage.
+        ([b"", None, None, None, None, GARBAGE], False),
+        # The release fails, works after the wait, then the mouse gets garbage.
+        ([None, b"", b"", b"", None, None, GARBAGE], False),
+        ([None, b"", b"", b"", None, GARBAGE], False),
+    ],
+)
+def test_a_strange_reply_is_not_mistaken_for_a_restart(monkeypatch, replies, stuck):
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    fake = FakeChip()
+    fake.script = list(replies)
+    chip = Ch9329(fake)
+    sender = LiveSender(chip, lambda: False)
+    sender.send((0, A))
+    error = outcome(sender, chip)
+    assert isinstance(error, ReleaseError if stuck else ProtocolError)
+    assert chip.strange_replies
+
+
+@pytest.mark.parametrize("lookup", ["found", "failed"])
+def test_the_board_passing_through_this_computer_ends_live_mode(lookup):
+    fake = FakeChip()
+    chip = Ch9329(fake)
+    sender = LiveSender(chip, lambda: False)
+    sender.send(MouseState(1, 1, 1, button_changed=True))
+    wait_until_sent(sender)
+    fake.script = [b""] * 4  # the button release gets no answer
+    checks = iter([False, True])  # true only for the check before sending
+
+    def board_is_here():
+        here = next(checks, False)
+        if here and lookup == "failed":
+            raise OSError("access denied")
+        return here
+
+    sender._board_is_here = board_is_here
+    sender.send((0, A))
+    assert isinstance(outcome(sender, chip), ReleaseError)
+
+
+@pytest.mark.parametrize("error", [None, NoReplyError("silent"), KeyboardInterrupt()])
+def test_a_stuck_button_is_reported_whatever_else_went_wrong(error):
+    """Also when a later release got a strange reply, which hides the first error."""
+    fake = FakeChip()
+    chip = Ch9329(fake)
+    chip.may_be_down.add(0x04)
+    reported = live._what_to_report(chip, error)
+    assert isinstance(reported, ReleaseError)
+    assert reported.__cause__ is error
+
+
+def test_a_stuck_key_is_reported_after_a_strange_reply_about_a_button(monkeypatch):
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    fake = FakeChip()
+    chip = Ch9329(fake)
+    sender = LiveSender(chip, lambda: False)
+    sender.send(MouseState(1, 1, 1, button_changed=True))
+    wait_until_sent(sender)
+    # The key is never confirmed up. The button is, after a strange reply.
+    fake.script = [None, b"", b"", b"", b"", None, GARBAGE]
+    sender.send((0, A))
+    assert isinstance(outcome(sender, chip), ReleaseError)
+    assert chip.may_be_down == {0x02}
+    assert chip.strange_replies
+
+
+def test_rejections_before_and_after_a_restart_do_not_add_up():
+    fake = FakeChip()
+    target = Target(fake, rejecting)
+    target.gone = True
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    phases = iter([rejecting] * 2 + [unplugged] * 3 + [rejecting] * 2 + [None])
+
+    def answer(command):
+        if command == 0x01:  # one phase per attempt
+            target.phase = next(phases, None)
+        return target.phase(command) if target.phase else None
+
+    target.phase, target.answer = rejecting, answer
+    sender.send(MouseState(1, 1))
+    wait_for(lambda: not sender.busy or sender.error)
+    sender.close()
+    assert sender.error is None
+
+
+def test_a_text_cut_off_by_a_restart_is_not_resumed(monkeypatch):
+    fake = FakeChip()
+    target = Target(fake, silent)
+
+    def hold(seconds):
+        target.gone = text.left == 3
+
+    monkeypatch.setattr(device.time, "sleep", hold)
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    text = live.Text([(0, A)] * 5)
+    sender.send(text)
+    wait_for(lambda: sender.away)
+    target.gone = False
+    wait_until_sent(sender)
+    sender.close()
+    assert typed(fake) == [(0, A)] * 3
+    assert text.left == 3
+
+
+def test_rejections_between_typed_characters_do_not_add_up(monkeypatch):
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    for _ in range(live.MAX_REJECTIONS + 2):
+        # The info request, one accepted key and its release, then a rejection.
+        fake.script = [None, None, None, rejection(0x02)]
+        sender.send(live.Text([(0, A)] * 9))
+        wait_until_sent(sender)
+        assert sender.error is None
+    sender.close()
+
+
+def test_a_late_click_to_stop_does_not_type_it_all_again(show, sender, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(live.time, "monotonic", lambda: now[0])
+
+    def script(tk):
+        tk.clipboard = "ab"
+        tk.fire(live.TYPE_CLIPBOARD)
+        sender.strokes[0].left = 0
+        tk.tick()
+        tk.fire(live.TYPE_CLIPBOARD)
+        now[0] += live.QUIET_S - 0.1
+        tk.fire(live.TYPE_CLIPBOARD)
+        assert len(sender.strokes) == 1
+        now[0] += 0.2
+        tk.fire(live.TYPE_CLIPBOARD)
+        assert len(sender.strokes) == 2
+        tk.fire(live.TYPE_CLIPBOARD)  # a double click on Stop typing
+        tk.fire(live.TYPE_CLIPBOARD)
+        assert len(sender.strokes) == 2 and sender.strokes[1].stopped
+
+    show(script)
+
+
+def test_a_press_made_while_waiting_is_never_sent(sender, mouse):
+    sender.away = True
+    mouse.button_down(1)
+    sender.away = False
+    mouse.move(100, 50, *PAD)
+    assert sender.strokes == [MouseState(4095, 4095)]
+
+
+def test_a_text_sent_while_waiting_is_not_shown_as_typing(show, sender):
+    def script(tk):
+        tk.clipboard = "ab"
+        sender.away = True
+        tk.fire(live.TYPE_CLIPBOARD)
+        assert tk.labels[-1].options["text"] == live.NOT_TYPED
+        sender.away = False
+        tk.tick()
+        assert tk.status == "LIVE"
+
+    show(script)
+    assert sender.strokes == []
+
+
+def test_the_note_is_true_while_the_windows_key_is_asked_for(show, sender):
+    def script(tk):
+        note = tk.labels[-1].options
+        tk.clipboard = "ab"
+        tk.fire("<KeyPress>", keycode=VK_B)
+        tk.fire(live.TYPE_CLIPBOARD)
+        tk.fire(live.WIN_NEXT)
+        tk.fire("<KeyPress>", keycode=VK_B)  # still held from before
+        assert note["text"] == live.WIN_NEXT_HELP
+        tk.fire(live.TYPE_CLIPBOARD)  # stops typing
+        assert note["text"] == live.WIN_NEXT_HELP
+        tk.fire("<KeyPress>", keycode=VK_A)
+        assert note["text"] == live.HELP
+
+    show(script)
+    assert sender.strokes[-1] == (WIN, A)
+
+
+def test_win_and_the_next_key_works_with_the_buttons(show, sender):
+    def script(tk):
+        tk.fire(live.WIN_NEXT)
+        tk.fire("Print Screen")
+        assert tk.buttons[live.WIN_NEXT]["relief"] == "raised"
+        assert tk.labels[-1].options["text"] == live.HELP
+        tk.fire(live.WIN_NEXT)
+        tk.fire(live.TYPE_CLIPBOARD)  # nothing to type, but it cancels
+        tk.fire("<KeyPress>", keycode=VK_A)
+
+    show(script)
+    assert sender.strokes == [(WIN, 0x46), (0, A)]
+
+
+def test_silence_between_rejections_starts_the_count_again():
+    fake = FakeChip()
+    target = Target(fake, None)
+    target.gone = True
+    few = live.MAX_REJECTIONS - 1
+    phases = iter([rejecting] * (few - 1) + [silent] + [rejecting] * few + [None])
+    target.phase = rejecting
+
+    def answer(command):
+        if command == 0x01:  # one phase per attempt
+            target.phase = next(phases, None)
+        return target.phase(command) if target.phase else None
+
+    target.answer = answer
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send(MouseState(1, 1))
+    wait_for(lambda: not sender.busy or sender.error)
+    sender.close()
+    assert sender.error is None
+
+
+def test_a_message_survives_pressing_shift(show):
+    def script(tk):
+        tk.fire("<KeyPress>", keycode=0xE7)
+        tk.fire("<KeyPress>", keycode=VK_SHIFT)
+        assert tk.labels[-1].options["text"] == live.UNSUPPORTED
+
+    show(script)

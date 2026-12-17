@@ -250,3 +250,25 @@ def test_live_is_windows_only(fake, live_mode, monkeypatch):
     monkeypatch.setattr(cli.sys, "platform", "linux")
     assert run("live") == 1
     assert fake.sent == []
+
+
+def test_every_strange_reply_is_shown_once(fake, live_mode, monkeypatch, capsys):
+    """Even if something else is what ended live mode."""
+
+    def window(chip, board_is_here):
+        chip.strange_replies += [b"\xde\xad", b"\xbe\xef", b"\xde\xad"]
+        raise OSError("something else")
+
+    monkeypatch.setattr(cli, "run_live", window)
+    assert run("live") == 1
+    shown = capsys.readouterr().err
+    assert "something else" in shown
+    assert shown.count("DE AD") == 1 and shown.count("BE EF") == 1
+
+
+def test_garbage_then_a_dead_adapter_shows_both(fake, monkeypatch, capsys):
+    gone = serial.SerialException("gone")
+    fake.script = [None, None, b"garbage!!", gone, gone]
+    assert run("key", "a", "--yes", "--delay", "0") == 1
+    shown = capsys.readouterr().err
+    assert "stuck" in shown and b"garbage!!".hex(" ").upper() in shown

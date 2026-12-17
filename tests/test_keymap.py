@@ -10,6 +10,7 @@ from ch9329_cli.keymap import (
     VIRTUAL_KEYS,
     parse_combo,
     text_to_strokes,
+    undo_caps_lock,
 )
 
 SHIFT = 0x02
@@ -122,3 +123,10 @@ def test_live_mode_can_type_every_us_key():
     reachable = set(VIRTUAL_KEYS.values())
     assert {code for _, code in text_to_strokes(string.printable[:95])} <= reachable
     assert set(NAMED_KEYS.values()) <= reachable
+
+
+def test_caps_lock_only_changes_letters():
+    strokes = text_to_strokes("aZ1!- \n")
+    flipped = undo_caps_lock(strokes)
+    assert flipped[:2] == text_to_strokes("Az")
+    assert flipped[2:] == strokes[2:]

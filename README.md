@@ -158,12 +158,20 @@ this one to carry on. Close it, or press Alt+F4, to stop.
 
 - **The board must be in a different computer.** In the same one, every key would
   come back and be sent again, so `live` checks before each action and refuses.
-- **Ctrl+Alt+Delete and the Windows key have their own buttons**, because Windows
-  here keeps them for itself. The Windows key is tapped alone, which opens Start on
-  a Windows target.
-- **Other keys Windows keeps:** Alt+Tab, Ctrl+Esc, Print Screen, and shortcuts with
-  the Windows key such as Win+R. Close live mode and use, for example,
-  `ch9329 --port COM5 key win+r` for those.
+- **Some keys have buttons**, because Windows here keeps them for itself: the Windows
+  key, Alt+Tab, Print Screen, Ctrl+Shift+Esc (Task Manager) and Ctrl+Alt+Delete.
+- **For shortcuts such as Win+R**, click **Win + next key**, then press R. Hold Shift
+  as well for Win+Shift+S. Clicking the button again cancels it.
+- **Type clipboard** types the text you copied here, at roughly 10 to 15 characters
+  a second (calculated, not measured). It replaces a paste, which cannot cross over.
+  Each line break presses Enter, so look before you send it to a terminal. Click
+  **Stop typing** to stop. It types nothing at all if the text has characters a US
+  keyboard lacks.
+- **If the other computer restarts or the board stops answering**, the window says
+  **WAITING** and tries again every second. It only notices at your next key or mouse
+  action. That action, anything still waiting to go out, and what you type meanwhile
+  are dropped. A clipboard text is cut off, and the window says roughly how much is missing.
+  Not tried with a real restart yet.
 - **Keys are tapped, not held.** Holding a key repeats it, but games and shortcuts
   that need a key kept down will not work. Nor will Shift, Ctrl or Alt alone.
 - **Shift, Ctrl and Alt do work with clicking, dragging and scrolling.** The target
@@ -172,7 +180,8 @@ this one to carry on. Close it, or press Alt+F4, to stop.
   Windows target.
 - **The mouse covers one screen**, probably the main one if the target has several.
   Sideways scrolling is not passed on.
-- Both computers need a US layout. Letter case follows the target's Caps Lock.
+- Both computers need a US layout. Letter case follows the target's Caps Lock, except
+  with Type clipboard, which allows for it.
 - It needs Tk, which the standard Python installer for Windows includes.
 
 ## Troubleshooting

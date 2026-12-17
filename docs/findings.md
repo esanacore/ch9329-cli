@@ -48,6 +48,8 @@ What the photos show:
 | `mouse-click left` works on real hardware | Confirmed | Windows saw the button go down, then up 82 ms later |
 | `live` refuses when the board is in the same computer | Confirmed | Run on the real board, which was plugged into the laptop |
 | `live` types and moves the mouse on another computer | **Untested** | Window, keys and mouse checked against a simulated chip. Needs a second computer |
+| What the board answers while the target is off, restarting or asleep | **Untested** | `live` copes with silence, rejections, and the documented USB and sleep bytes (Protocol V1.3, section 2.2.1) |
+| `info` reports Caps Lock when it is on | Documented | Section 2.2.1. Only "off" has been seen. Type clipboard in `live` relies on it |
 | Scroll wheel and dragging | Documented | Protocol V1.3, sections 2.2.4 and 2.2.5. Not tried on the board |
 | `mouse-click middle` works on real hardware | **Untested** | Only run against a simulated chip |
 

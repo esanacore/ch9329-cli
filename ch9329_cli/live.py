@@ -7,6 +7,10 @@ never hear that a key was let go.
 Mouse buttons do have to be held, for dragging, and Shift, Ctrl and Alt with
 them. They are let go when the focus is lost, when Windows says no button is
 down any more, and when live mode ends.
+
+When the board stops answering, for example because the target restarts, live
+mode waits for it. Nothing typed meanwhile is kept, and everything is let go
+before it carries on.
 """
 
 import signal
@@ -19,9 +23,19 @@ from dataclasses import dataclass, replace
 from functools import partial
 
 from ch9329_cli import windows
-from ch9329_cli.device import Ch9329, ReleaseError
-from ch9329_cli.keymap import ALT, CTRL, NAMED_KEYS, SHIFT, VIRTUAL_KEYS, WIN, Stroke
-from ch9329_cli.protocol import ABSOLUTE_RANGE, MAX_WHEEL_STEP, Ch9329Error
+from ch9329_cli.device import Ch9329, NoReplyError, ReleaseError
+from ch9329_cli.keymap import (
+    ALT,
+    CTRL,
+    NAMED_KEYS,
+    SHIFT,
+    VIRTUAL_KEYS,
+    WIN,
+    Stroke,
+    text_to_strokes,
+    undo_caps_lock,
+)
+from ch9329_cli.protocol import ABSOLUTE_RANGE, MAX_WHEEL_STEP, Ch9329Error, ChipError
 
 # Modifier bits in a Tk key event on Windows.
 TK_SHIFT = 0x0001
@@ -38,9 +52,15 @@ VK_F4 = 0x73
 
 # Windows on this computer keeps these for itself, so each one gets a button.
 BUTTONS: dict[str, Stroke] = {
-    "Send Ctrl+Alt+Delete": (CTRL | ALT, NAMED_KEYS["delete"]),
-    "Send Windows key": (WIN, 0),  # 0 is "no other key"
+    "Windows key": (WIN, 0),  # 0 is "no other key"
+    "Alt+Tab": (ALT, NAMED_KEYS["tab"]),
+    "Print Screen": (0, NAMED_KEYS["printscreen"]),
+    "Task Manager": (CTRL | SHIFT, NAMED_KEYS["esc"]),
+    "Ctrl+Alt+Delete": (CTRL | ALT, NAMED_KEYS["delete"]),
 }
+WIN_NEXT = "Win + next key"
+TYPE_CLIPBOARD = "Type clipboard"
+STOP_TYPING = "Stop typing"
 
 # Tk's mouse button numbers, and the chip's bit for each.
 TK_BUTTONS = {1: 0x01, 2: 0x04, 3: 0x02}
@@ -52,12 +72,24 @@ ACTIVATION_S = 0.3
 
 CHECK_EVERY_MS = 100
 
+# How long the clipboard button ignores clicks after the typing ended.
+QUIET_S = 1.0
+
+RETRY_S = 1.0  # how often to ask a silent board whether it is back
+# After this many rejections in a row, with the target there, waiting is no use.
+MAX_REJECTIONS = 5
+
 LIVE = ("LIVE: your keys and mouse go to the other computer", "#1b7f3b")
 FINISHING = ("FINISHING: sending what you already typed", "#9a6700")
 PAUSED = ("PAUSED: click in this window to carry on", "#555555")
+WAITING = ("WAITING: the other computer is not responding, nothing is sent", "#b42318")
+TYPING_COLOUR = "#9a6700"
 HELP = "Close this window, or press Alt+F4, to stop."
 PAD = "This area is the other computer's screen.\nPoint, click, drag and scroll here."
 UNSUPPORTED = "That key is not supported, so nothing was sent."
+WIN_NEXT_HELP = "Press a key now to send it together with the Windows key."
+NO_TEXT = "There is no text on the clipboard."
+NOT_TYPED = "Nothing was typed, because the other computer is not responding."
 
 
 class SameComputerError(Ch9329Error):
@@ -83,7 +115,16 @@ class MouseState:
     button_changed: bool = False
 
 
-Action = Stroke | MouseState
+class Text:
+    """A text to type. It can take minutes, so it can be stopped halfway."""
+
+    def __init__(self, strokes: list[Stroke]):
+        self.strokes = strokes
+        self.left = len(strokes)
+        self.stopped = False
+
+
+Action = Stroke | MouseState | Text
 
 
 def _merged(waiting: Action, new: Action) -> MouseState | None:
@@ -117,6 +158,10 @@ class LiveSender:
         self._waiting: deque[Action] = deque()
         self._sending: Action | None = None
         self._stopping = False
+        self._away = False
+        self._rejections = 0
+        self._must_stop = False
+        self._position = (0, 0)
         self._changed = threading.Condition()
         self._thread = threading.Thread(target=self._run)
         self._thread.start()
@@ -132,20 +177,31 @@ class LiveSender:
         """Whether a key is being sent or waiting. Mouse actions do not count."""
         with self._changed:
             pending = [self._sending, *self._waiting]
-        return any(isinstance(action, tuple) for action in pending)
+        return any(isinstance(action, (tuple, Text)) for action in pending)
 
-    def send(self, action: Action) -> None:
-        """Queue one action, unless it would come back to this computer."""
+    @property
+    def away(self) -> bool:
+        """Whether the board or its target is not responding. Nothing is sent."""
+        return self._away
+
+    def send(self, action: Action) -> bool:
+        """Queue one action, unless it would come back to this computer.
+
+        While the board is away the action is dropped, and this returns False.
+        Sending it later, to whatever is on the screen by then, could do harm.
+        """
         # Checked every time, because the board can be moved while this runs.
-        if self._board_is_here():
-            raise SameComputerError()
+        self._refuse_if_board_is_here()
         with self._changed:
+            if self._away:
+                return False
             merged = _merged(self._waiting[-1], action) if self._waiting else None
             if merged is not None:
                 self._waiting[-1] = merged
             else:
                 self._waiting.append(action)
             self._changed.notify()
+        return True
 
     def close(self) -> None:
         """Finish the current action, drop the rest, and let go of everything."""
@@ -156,21 +212,99 @@ class LiveSender:
 
     def _run(self) -> None:
         try:
-            with self._chip.mouse_session() as set_mouse:
-                while (action := self._next()) is not None:
-                    if isinstance(action, MouseState):
-                        set_mouse(
-                            action.x,
-                            action.y,
-                            action.buttons,
-                            action.wheel,
-                            action.modifiers,
-                        )
-                    else:
-                        modifiers, key = action
-                        self._chip.press_keys(modifiers, (key,))
+            while True:
+                try:
+                    self._pass_on()
+                    return
+                except (NoReplyError, ChipError, ReleaseError) as error:
+                    if not self._board_came_back(error):
+                        raise
         except Exception as error:
             self.error = error
+
+    def _pass_on(self) -> None:
+        """Send actions as they come, until told to stop."""
+        with self._chip.mouse_session() as set_mouse:
+            while (action := self._next()) is not None:
+                # Again, because the action may have waited a while.
+                self._refuse_if_board_is_here()
+                if isinstance(action, MouseState):
+                    self._position = (action.x, action.y)
+                    set_mouse(
+                        action.x,
+                        action.y,
+                        action.buttons,
+                        action.wheel,
+                        action.modifiers,
+                    )
+                elif isinstance(action, Text):
+                    self._type(action)
+                else:
+                    modifiers, key = action
+                    self._chip.press_keys(modifiers, (key,))
+                self._rejections = 0
+
+    def _type(self, text: Text) -> None:
+        strokes = text.strokes
+        if self._chip.read_info()[0].caps_lock:
+            strokes = undo_caps_lock(strokes)
+        for modifiers, key in strokes:
+            if text.stopped or self._stopping:
+                return
+            self._refuse_if_board_is_here()
+            self._chip.press_keys(modifiers, (key,))
+            text.left -= 1
+            self._rejections = 0
+
+    def _refuse_if_board_is_here(self) -> None:
+        try:
+            if self._board_is_here():
+                raise SameComputerError()
+        except Exception:
+            # A failed release may hide this error, so note it as well.
+            self._must_stop = True
+            raise
+
+    def _board_came_back(self, error: Ch9329Error) -> bool:
+        """Wait until the board and its target respond again.
+
+        Return False if told to stop. Raise the latest error if waiting is no use.
+        """
+        with self._changed:
+            self._away = True
+            self._waiting.clear()
+        while not self._must_stop and not self._chip.strange_replies:
+            reason = error.__cause__ if isinstance(error, ReleaseError) else error
+            if isinstance(reason, ChipError):
+                self._rejections += 1
+            else:
+                self._rejections = 0
+            if self._rejections >= MAX_REJECTIONS:
+                break
+            try:
+                if not self._target_is_there():
+                    return False
+                self._refuse_if_board_is_here()
+                self._chip.release_everything(*self._position)
+            except (NoReplyError, ChipError, ReleaseError) as again:
+                error = again
+            else:
+                with self._changed:
+                    self._away = False
+                return True
+        raise error
+
+    def _target_is_there(self) -> bool:
+        """Wait for the target. Return False if told to stop first."""
+        while True:
+            with self._changed:
+                if self._changed.wait_for(lambda: self._stopping, RETRY_S):
+                    return False
+            info, _ = self._chip.read_info()
+            if info.target_asleep or not info.usb_connected:
+                self._rejections = 0  # only to be expected
+            if info.usb_connected:
+                return True
 
     def _next(self) -> Action | None:
         """Wait for the next action. None means stop."""
@@ -195,6 +329,8 @@ class LiveKeyboard:
     def __init__(self, sender: LiveSender):
         self._sender = sender
         self._down: set[int] = set()
+        self._win_key: int | None = None  # the key last sent with the Windows key
+        self.win_next = False  # add the Windows key to the next key
 
     def key_down(self, virtual_key: int, tk_state: int) -> bool:
         """Send a key. Return False if it is a key this tool does not know."""
@@ -204,12 +340,26 @@ class LiveKeyboard:
             return False
         repeat = virtual_key in self._down
         self._down.add(virtual_key)
+        if not repeat:
+            self._win_key = virtual_key if self.win_next else None
+        # A key held from before must not use up the Windows key, and holding R
+        # after Win+R must not type a row of plain r's.
+        elif self.win_next or virtual_key == self._win_key:
+            return True
         # The keyboard repeats faster than the board can type. Skipping what it
         # cannot keep up with means a held Backspace stops when you let go.
-        if repeat and (virtual_key in LOCK_KEYS or self._sender.typing):
+        elif virtual_key in LOCK_KEYS or self._sender.typing:
             return True
-        self._sender.send((_modifiers(tk_state), VIRTUAL_KEYS[virtual_key]))
+        self.tap((_modifiers(tk_state), VIRTUAL_KEYS[virtual_key]))
         return True
+
+    def tap(self, stroke: Stroke) -> None:
+        """Send a stroke, with the Windows key if that was asked for."""
+        modifiers, key = stroke
+        if self.win_next:
+            self.win_next = False
+            modifiers |= WIN
+        self._sender.send((modifiers, key))
 
     def key_up(self, virtual_key: int) -> None:
         """Note that a key was let go."""
@@ -218,6 +368,7 @@ class LiveKeyboard:
     def focus_lost(self) -> None:
         """Forget held keys, because their key-up events go elsewhere."""
         self._down.clear()
+        self.win_next = False
 
 
 class LiveMouse:
@@ -232,7 +383,7 @@ class LiveMouse:
 
     def __init__(self, sender: LiveSender):
         self._sender = sender
-        self._live = False
+        self.live = False
         self._live_since = 0.0
         self._position = (0, 0)
         self._buttons = 0
@@ -246,16 +397,16 @@ class LiveMouse:
 
     def set_live(self, live: bool) -> None:
         """Note whether the window has the focus. Losing it lets go of buttons."""
-        if live and not self._live:
+        if live and not self.live:
             self._live_since = time.monotonic()
             self._wheel = 0
-        self._live = live
+        self.live = live
         if not live:
             self.release()
 
     def move(self, x: int, y: int, width: int, height: int, tk_state: int = 0) -> None:
         """Follow the pointer to a pixel on a pad of the given size."""
-        if not self._live:
+        if not self.live:
             return
         self._position = (_to_grid(x, width), _to_grid(y, height))
         self._modifiers = _modifiers(tk_state) if self.holding else 0
@@ -267,7 +418,7 @@ class LiveMouse:
         """Press a button where the pointer is."""
         # The click that brings the window to the front is not for the target.
         just_activated = time.monotonic() - self._live_since < ACTIVATION_S
-        if self._live and not just_activated:
+        if self.live and not just_activated:
             self._set_buttons(
                 self._buttons | TK_BUTTONS.get(tk_button, 0), _modifiers(tk_state)
             )
@@ -286,9 +437,15 @@ class LiveMouse:
         """
         self._set_buttons(0, self._modifiers)
 
+    def forget(self) -> None:
+        """Note that the sender has let go of everything by itself."""
+        self._buttons = 0
+        self._modifiers = 0
+        self._wheel = 0
+
     def scroll(self, delta: int, tk_state: int = 0) -> None:
         """Scroll by a Windows wheel amount. Positive is up."""
-        if not self._live:
+        if not self.live:
             return
         self._wheel += delta
         notches = int(self._wheel / WHEEL_NOTCH)
@@ -302,17 +459,20 @@ class LiveMouse:
             )
 
     def _set_buttons(self, buttons: int, modifiers: int) -> None:
-        if buttons != self._buttons:
-            self._buttons = buttons
-            self._modifiers = modifiers
-            self._sender.send(
-                MouseState(
-                    *self._position,
-                    buttons,
-                    modifiers=modifiers,
-                    button_changed=True,
-                )
+        if buttons == self._buttons:
+            return
+        self._buttons = buttons
+        self._modifiers = modifiers
+        sent = self._sender.send(
+            MouseState(
+                *self._position,
+                buttons,
+                modifiers=modifiers,
+                button_changed=True,
             )
+        )
+        if not sent:
+            self.forget()
 
 
 def _to_grid(pixel: int, size: int) -> int:
@@ -334,15 +494,24 @@ def run_live(chip: Ch9329, board_is_here: Callable[[], bool]) -> None:
         except BaseException as error:
             failure = error
         sender.close()
-    # A key that may be stuck down matters more than why live mode ended.
-    if isinstance(sender.error, ReleaseError):
-        raise sender.error
-    if failure is not None:
-        raise failure
-    if sender.error is not None:
-        raise sender.error
+    error = _what_to_report(chip, failure or sender.error)
+    if error is not None:
+        raise error
     if interrupts:
         raise KeyboardInterrupt
+
+
+def _what_to_report(chip: Ch9329, error: BaseException | None) -> BaseException | None:
+    """Make sure a stuck key is reported, and only if one may be stuck."""
+    if chip.may_be_down:
+        if isinstance(error, ReleaseError):
+            return error
+        stuck = ReleaseError()
+        stuck.__cause__ = error
+        return stuck
+    if isinstance(error, ReleaseError):
+        return error.__cause__  # it was let go after all
+    return error
 
 
 @contextmanager
@@ -384,37 +553,112 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
     pad.pack(fill="both", expand=True)
     root.geometry("960x640")
 
-    for text, stroke in BUTTONS.items():
+    note = tk.Label(bottom, text=HELP, font=("Segoe UI", 10))
+    note.pack(side="bottom", anchor="w", padx=8, pady=(0, 8))
+
+    def add_button(text: str, command: Callable[[], None]) -> tk.Button:
         # No keyboard focus, or the space bar would press the button.
         button = tk.Button(
-            bottom,
-            text=text,
-            font=("Segoe UI", 10),
-            takefocus=False,
-            command=partial(sender.send, stroke),
+            bottom, text=text, font=("Segoe UI", 10), takefocus=False, command=command
         )
-        button.pack(side="right", padx=8, pady=8)
-    note = tk.Label(bottom, text=HELP, font=("Segoe UI", 10))
-    note.pack(side="left", padx=8)
+        button.pack(side="left", padx=(8, 0), pady=8)
+        return button
+
+    def on_win_next() -> None:
+        nonlocal message
+        keyboard.win_next = not keyboard.win_next
+        message = HELP
+        show_state()
+
+    def on_button(stroke: Stroke) -> None:
+        nonlocal message
+        keyboard.tap(stroke)
+        message = HELP
+        show_state()
+
+    def on_type_clipboard() -> None:
+        # A click to stop must not start it again if it has just finished.
+        if typing is None and time.monotonic() < quiet_until:
+            return
+        if typing is None:
+            keyboard.win_next = False
+            start_typing()
+        else:
+            typing.stopped = True
+            end_typing()
+        show_state()
+
+    def start_typing() -> None:
+        nonlocal typing, message
+        try:
+            strokes = text_to_strokes(root.clipboard_get())
+        except tk.TclError:
+            strokes = []
+        except ValueError as error:
+            message = f"Nothing was typed: {error}"[:100]
+            return
+        text = Text(strokes)
+        if not strokes:
+            message = NO_TEXT
+        elif sender.send(text):
+            message = HELP
+            typing = text
+        else:
+            message = NOT_TYPED
+
+    def end_typing() -> None:
+        nonlocal typing, quiet_until
+        typing = None
+        quiet_until = time.monotonic() + QUIET_S
+
+    message = HELP
+    typing: Text | None = None
+    quiet_until = 0.0
+    for text, stroke in BUTTONS.items():
+        add_button(text, partial(on_button, stroke))
+    win_next = add_button(WIN_NEXT, on_win_next)
+    type_clipboard = add_button(TYPE_CLIPBOARD, on_type_clipboard)
+    root.update_idletasks()  # work out the sizes
+    root.minsize(bottom.winfo_reqwidth() + 8, 300)  # no button may be cut off
 
     def check_focus(event: tk.Event | None = None) -> None:
         # Ask Windows, because Tk reports focus even when Windows refused it.
-        live = windows.is_foreground(int(root.wm_frame(), 16))
-        mouse.set_live(live)
-        if live:
+        mouse.set_live(windows.is_foreground(int(root.wm_frame(), 16)))
+        show_state()
+
+    def show_state() -> None:
+        nonlocal message
+        if sender.away:
+            mouse.forget()
+        if typing is not None and typing.left == 0:
+            end_typing()
+        elif typing is not None and sender.away:
+            message = f"Cut off: about {typing.left} characters were not typed."
+            end_typing()
+        if sender.away:
+            text, colour = WAITING
+        elif typing is not None:
+            text, colour = f"TYPING: {typing.left} characters left", TYPING_COLOUR
+        elif mouse.live:
             text, colour = LIVE
         elif sender.busy:
             text, colour = FINISHING
         else:
             text, colour = PAUSED
         status.config(text=text, bg=colour)
+        note.config(text=WIN_NEXT_HELP if keyboard.win_next else message)
+        win_next.config(relief="sunken" if keyboard.win_next else "raised")
+        type_clipboard.config(text=TYPE_CLIPBOARD if typing is None else STOP_TYPING)
 
     def on_key_down(event: tk.Event) -> str:
+        nonlocal message
         if event.keycode == VK_F4 and event.state & TK_ALT:
             root.quit()  # Alt+F4 closes this window, not one on the target
             return "break"
         known = keyboard.key_down(event.keycode, event.state)
-        note.config(text=HELP if known else UNSUPPORTED)
+        if event.keycode not in MODIFIER_KEYS:
+            message = HELP if known else UNSUPPORTED
+            show_state()
         return "break"  # keep Tk from acting on Tab, Alt or F10 itself
 
     def on_key_up(event: tk.Event) -> str:

@@ -264,29 +264,38 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_strange_replies(replies: list[bytes]) -> None:
+    for raw in dict.fromkeys(replies):  # each one once, in order
+        print(f"Raw bytes: {_hex(raw)}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI and return the process exit code."""
     args = build_parser().parse_args(argv)
+    chip = None
     try:
         with open_port(args.port, args.baud) as port:
-            args.run(Ch9329(port), args)
+            chip = Ch9329(port)
+            args.run(chip, args)
+        return 0
     except ProtocolError as error:
         print(f"Unexpected reply: {error}", file=sys.stderr)
-        print(f"Raw bytes: {_hex(error.raw)}", file=sys.stderr)
+        _print_strange_replies([*(chip.strange_replies if chip else []), error.raw])
         print("Stopped. This may not be a CH9329.", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        code = 130
     except NoReplyError as error:
         print(f"Error: {error}\n{NO_REPLY_HELP}", file=sys.stderr)
-        return 1
+        code = 1
     except ReleaseError as error:
         print(f"Error: {error}", file=sys.stderr)
         # The failed press, if any, then the first failed release.
         for reason in (error.__context__, error.__cause__):
             if reason is not None:
                 print(f"Reason: {reason!r}", file=sys.stderr)
-            if isinstance(reason, ProtocolError):
-                print(f"Raw bytes: {_hex(reason.raw)}", file=sys.stderr)
-        return 1
+        code = 1
     except (
         Ch9329Error,
         UserError,
@@ -295,8 +304,7 @@ def main(argv: list[str] | None = None) -> int:
         OSError,
     ) as error:
         print(f"Error: {error}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("\nInterrupted.", file=sys.stderr)
-        return 130
-    return 0
+        code = 1
+    # A strange reply is always shown, even if something else ended the run.
+    _print_strange_replies(chip.strange_replies if chip else [])
+    return code

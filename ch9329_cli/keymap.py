@@ -5,6 +5,7 @@ set to a US keyboard layout for typed symbols to come out right.
 """
 
 import string
+from collections.abc import Iterable
 
 Stroke = tuple[int, int]  # (modifier bits, HID usage code)
 
@@ -152,6 +153,12 @@ def text_to_strokes(text: str) -> list[Stroke]:
     if unknown:
         raise ValueError(f"no US-layout key for: {', '.join(map(repr, unknown))}")
     return [CHARACTERS[character] for character in text]
+
+
+def undo_caps_lock(strokes: Iterable[Stroke]) -> list[Stroke]:
+    """Flip Shift on the letters, so text comes out right with Caps Lock on."""
+    letters = range(0x04, 0x1E)
+    return [(mods ^ SHIFT if key in letters else mods, key) for mods, key in strokes]
 
 
 def parse_combo(combo: str) -> tuple[int, tuple[int, ...]]:

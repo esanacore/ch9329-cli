@@ -277,3 +277,21 @@ def test_a_second_mouse_session_holds_the_modifier_again(fake):
             set_mouse(1, 0, 1, 0, 0x01)
         assert fake.sent[0] == held_keys(0x01)
         assert fake.sent[-1] == held_keys(0)
+
+
+def test_a_strange_release_reply_is_reported_even_if_the_retry_works(fake):
+    fake.script = [None, b"garbage!!"]
+    with pytest.raises(ProtocolError) as caught:
+        Ch9329(fake).press_keys(0, (0x04,))
+    assert caught.value.raw.startswith(b"garbage")
+    assert fake.sent[-1] == held_keys(0)
+
+
+def test_buttons_are_let_go_even_if_the_keys_cannot_be(fake):
+    chip = Ch9329(fake)
+    chip.may_be_down |= {0x02, 0x04}
+    fake.script = [b"", b"", b""]
+    with pytest.raises(ReleaseError):
+        chip.release_everything(7, 9)
+    assert fake.sent[-1][3] == 0x04
+    assert chip.may_be_down == {0x02}
