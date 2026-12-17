@@ -158,9 +158,11 @@ this one to carry on. Close it, or press Alt+F4, to stop.
 
 - **The board must be in a different computer.** In the same one, every key would
   come back and be sent again, so `live` checks before each action and refuses.
-- **Ctrl+Alt+Delete has its own button**, because Windows never passes it on.
-- **Windows keeps some other keys for itself:** the Windows key, Alt+Tab, Ctrl+Esc
-  and Print Screen. Close live mode and use, for example,
+- **Ctrl+Alt+Delete and the Windows key have their own buttons**, because Windows
+  here keeps them for itself. The Windows key is tapped alone, which opens Start on
+  a Windows target.
+- **Other keys Windows keeps:** Alt+Tab, Ctrl+Esc, Print Screen, and shortcuts with
+  the Windows key such as Win+R. Close live mode and use, for example,
   `ch9329 --port COM5 key win+r` for those.
 - **Keys are tapped, not held.** Holding a key repeats it, but games and shortcuts
   that need a key kept down will not work. Nor will Shift, Ctrl or Alt alone.

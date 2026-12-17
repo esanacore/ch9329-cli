@@ -27,7 +27,8 @@ fails, nothing is sent.
 ## Consequences
 
 - Windows only for now, because the key codes and the device lookup are.
-- Keys that must be kept down do not work, and neither does a modifier alone.
+- Keys that must be kept down do not work, and neither does a modifier
+  alone. The Windows key has a button that taps it.
 - Repeats the board cannot keep up with are dropped, so a held Backspace stops
   when it is let go. Separate key presses are always kept, so a fast burst can
   still be going out just after the focus moves. The window says so.

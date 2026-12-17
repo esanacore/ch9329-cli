@@ -16,10 +16,11 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 
 from ch9329_cli import windows
 from ch9329_cli.device import Ch9329, ReleaseError
-from ch9329_cli.keymap import ALT, CTRL, NAMED_KEYS, SHIFT, VIRTUAL_KEYS, Stroke
+from ch9329_cli.keymap import ALT, CTRL, NAMED_KEYS, SHIFT, VIRTUAL_KEYS, WIN, Stroke
 from ch9329_cli.protocol import ABSOLUTE_RANGE, MAX_WHEEL_STEP, Ch9329Error
 
 # Modifier bits in a Tk key event on Windows.
@@ -34,7 +35,13 @@ MODIFIER_KEYS = {0x10, 0x11, 0x12, 0x5B, 0x5C, *range(0xA0, 0xA6)}
 LOCK_KEYS = {0x14, 0x90, 0x91}
 
 VK_F4 = 0x73
-CTRL_ALT_DELETE = (CTRL | ALT, NAMED_KEYS["delete"])
+
+# Windows on this computer keeps these for itself, so each one gets a button.
+BUTTONS: dict[str, Stroke] = {
+    "Send Ctrl+Alt+Delete": (CTRL | ALT, NAMED_KEYS["delete"]),
+    "Send Windows key": (WIN, 0),  # 0 is "no other key"
+}
+
 # Tk's mouse button numbers, and the chip's bit for each.
 TK_BUTTONS = {1: 0x01, 2: 0x04, 3: 0x02}
 
@@ -377,16 +384,16 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
     pad.pack(fill="both", expand=True)
     root.geometry("960x640")
 
-    # Windows never passes this combination to a program, so it needs a button.
-    # It takes no keyboard focus, or the space bar would press it.
-    button = tk.Button(
-        bottom,
-        text="Send Ctrl+Alt+Delete",
-        font=("Segoe UI", 10),
-        takefocus=False,
-        command=lambda: sender.send(CTRL_ALT_DELETE),
-    )
-    button.pack(side="right", padx=8, pady=8)
+    for text, stroke in BUTTONS.items():
+        # No keyboard focus, or the space bar would press the button.
+        button = tk.Button(
+            bottom,
+            text=text,
+            font=("Segoe UI", 10),
+            takefocus=False,
+            command=partial(sender.send, stroke),
+        )
+        button.pack(side="right", padx=8, pady=8)
     note = tk.Label(bottom, text=HELP, font=("Segoe UI", 10))
     note.pack(side="left", padx=8)
 

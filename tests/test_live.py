@@ -11,7 +11,7 @@ import pytest
 
 from ch9329_cli import device, live
 from ch9329_cli.device import Ch9329, NoReplyError, ReleaseError
-from ch9329_cli.keymap import ALT, CTRL, SHIFT
+from ch9329_cli.keymap import ALT, CTRL, SHIFT, WIN
 from ch9329_cli.live import (
     LiveKeyboard,
     LiveMouse,
@@ -274,7 +274,7 @@ class FakeTk:
         return label
 
     def Button(self, root, **options):
-        self.handlers["button"] = lambda event: options["command"]()
+        self.handlers[options["text"]] = lambda event: options["command"]()
         return SimpleNamespace(pack=self.pack)
 
     # The window
@@ -373,9 +373,22 @@ def test_alt_f4_closes_the_window_and_is_not_sent(show, sender):
     assert sender.strokes == [(0, 0x3D)]
 
 
-def test_the_button_sends_ctrl_alt_delete(show, sender):
-    show(lambda tk: tk.fire("button"))
-    assert sender.strokes == [(CTRL | ALT, 0x4C)]
+@pytest.mark.parametrize(
+    ("button", "stroke"),
+    [("Send Ctrl+Alt+Delete", (CTRL | ALT, 0x4C)), ("Send Windows key", (WIN, 0))],
+)
+def test_each_button_sends_its_own_keys(show, sender, button, stroke):
+    show(lambda tk: tk.fire(button))
+    assert sender.strokes == [stroke]
+
+
+def test_the_windows_key_is_pressed_alone_and_let_go():
+    fake = FakeChip()
+    sender = LiveSender(Ch9329(fake), lambda: False)
+    sender.send(live.BUTTONS["Send Windows key"])
+    wait_until_sent(sender)
+    sender.close()
+    assert [raw[5:-1] for raw in fake.injected] == [b"\x08" + bytes(7), bytes(8)]
 
 
 def test_the_close_button_stops_the_loop(show):
