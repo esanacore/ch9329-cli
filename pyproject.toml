@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ch9329-cli"
+version = "0.1.0"
+description = "Small, safety-first CLI for a CH9329 UART-to-USB-HID board"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["pyserial>=3.5,<4"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+ch9329 = "ch9329_cli.cli:main"
+
+[tool.setuptools]
+packages = ["ch9329_cli"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
