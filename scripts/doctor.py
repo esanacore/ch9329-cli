@@ -10,10 +10,12 @@ MODULES = {
     "serial": INSTALL,
     "pytest": INSTALL,
     "coverage": INSTALL,
-    "tkinter": "Install Python with Tk. On Debian or Ubuntu: apt install python3-tk",
 }
-# Live mode is the only part that uses Tk, and it only runs on Windows.
-OPTIONAL = set() if sys.platform == "win32" else {"tkinter"}
+# Only live mode uses Tk, so everything else works without it.
+NO_TK = (
+    "Tk is missing, so live mode will not work. Fedora: sudo dnf install "
+    "python3-tkinter. Debian or Ubuntu: sudo apt install python3-tk."
+)
 
 
 def find_problems(version=sys.version_info, modules=MODULES, root=ROOT) -> list[str]:
@@ -22,7 +24,7 @@ def find_problems(version=sys.version_info, modules=MODULES, root=ROOT) -> list[
     if tuple(version[:2]) < (3, 10):
         problems.append("Python 3.10 or newer is needed. Get it from python.org.")
     for name, fix in modules.items():
-        if name not in OPTIONAL and importlib.util.find_spec(name) is None:
+        if importlib.util.find_spec(name) is None:
             problems.append(f"{name} is missing. {fix}")
     if not (root / "constitution" / "VERSION").exists():
         problems.append(
@@ -36,6 +38,9 @@ def main() -> int:
     problems = find_problems()
     for problem in problems:
         print(f"MISSING  {problem}")
+    # Both parts: a Python built without Tk has the first but not the second.
+    if any(importlib.util.find_spec(part) is None for part in ("tkinter", "_tkinter")):
+        print(f"NOTE     {NO_TK}")
     if not problems:
         print("OK  Everything this project needs is here.")
     return 1 if problems else 0

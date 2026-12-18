@@ -3,9 +3,9 @@
 ## Supported Platforms
 
 - **Windows 11:** developed and used here. Checks on GitHub run the tests too.
-- **Linux:** the tests pass here, and checks on GitHub run them too. Not used with a board yet.
-- **macOS:** should work, but untested.
-- `live` only works on Windows.
+- **Linux:** the tests pass here, and checks on GitHub run them too. Not used with a
+  board yet, and the `live` window has not been opened on a real Linux desktop.
+- **macOS:** should work, but untested. `live` does not run there.
 
 ## Install
 
@@ -18,6 +18,14 @@ The [README](../README.md#quick-start) has the commands for each platform. You n
 If PowerShell says running scripts is disabled, run
 `Set-ExecutionPolicy -Scope Process RemoteSigned`, then activate again before continuing.
 
+On Linux, two more things:
+
+- **Tk, for `live`.** It is a separate package: `sudo dnf install python3-tkinter` on
+  Fedora, `sudo apt install python3-tk` on Debian and Ubuntu. It belongs to the system's
+  Python, so make the virtual environment with that one (`python3 -m venv .venv`).
+- **Permission to open the serial port.** The port belongs to the `dialout` group. Run
+  `sudo usermod -aG dialout $USER`, then log out and in again.
+
 ## Verify Prerequisites
 
 The same on every platform. It names anything that is missing and how to get it.
@@ -25,6 +33,9 @@ The same on every platform. It names anything that is missing and how to get it.
 ```bash
 python scripts/doctor.py
 ```
+
+To see the live window before any board is connected, run `python scripts/try_window.py`.
+It opens no serial port, and prints what each key and mouse action would send.
 
 ## Wiring
 

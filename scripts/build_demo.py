@@ -74,6 +74,7 @@ def run(arguments: list[str], replies: list) -> tuple[str, list[bytes]]:
         mock.patch.object(cli, "open_port", lambda port, baud: chip),
         mock.patch.object(cli.sys, "platform", "win32"),
         mock.patch.object(cli, "local_hid_ids", lambda: {(0x1A86, 0xE129)}),
+        mock.patch.object(cli, "_tk_is_missing", lambda: False),
         mock.patch.object(device.time, "sleep", lambda seconds: None),
         mock.patch(
             "builtins.input", lambda prompt: output.write(f"{prompt}go\n") and "go"

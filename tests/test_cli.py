@@ -1,12 +1,14 @@
 """End-to-end CLI tests against the simulated chip."""
 
 import threading
+from functools import partial
 from pathlib import Path
 
 import pytest
 import serial
 
 from ch9329_cli import cli, device
+from ch9329_cli.linux import local_usb_ids
 
 from fake_chip import CONFIG, FakeChip, frame
 
@@ -192,6 +194,7 @@ def live_mode(monkeypatch):
     """Windows, with no board plugged into this computer, and no real window."""
     calls = []
     monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr(cli, "_tk_is_missing", lambda: False)
     monkeypatch.setattr(cli, "local_hid_ids", lambda: {(0x1A86, 0x7523)})
     monkeypatch.setattr(cli, "run_live", lambda chip, here: calls.append(here()))
     return calls
@@ -249,10 +252,79 @@ def test_live_refuses_without_a_target(fake, live_mode):
     assert live_mode == []
 
 
-def test_live_is_windows_only(fake, live_mode, monkeypatch):
-    monkeypatch.setattr(cli.sys, "platform", "linux")
+def test_live_is_refused_where_it_cannot_work(fake, live_mode, monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
     assert run("live") == 1
     assert fake.sent == []
+    assert "Windows and Linux" in capsys.readouterr().err
+
+
+def test_live_on_linux_asks_linux_what_is_plugged_in(fake, live_mode, monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.setattr(cli, "local_usb_ids", lambda: {(0x1D6B, 0x0002)})
+    assert run("live") == 0
+    assert live_mode == [False]
+
+    monkeypatch.setattr(cli, "local_usb_ids", lambda: {(0x1A86, 0xE129)})
+    assert run("live") == 1
+    assert live_mode == [False]
+
+
+def test_live_on_linux_refuses_when_the_device_list_is_missing(
+    fake, live_mode, monkeypatch, tmp_path, capsys
+):
+    """The board could be in this computer without a trace."""
+    release = tmp_path / "osrelease"
+    release.write_text("6.17.9\n")
+    lookup = partial(local_usb_ids, tmp_path / "none", release)
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.setattr(cli, "local_usb_ids", lookup)
+    assert run("live") == 1
+    assert live_mode == [] and fake.injected == []
+    assert "none" in capsys.readouterr().err
+
+
+def test_live_inside_wsl_is_refused(fake, live_mode, monkeypatch, tmp_path, capsys):
+    """Its device list has entries, but not those of the computer itself."""
+    devices, release = tmp_path / "devices", tmp_path / "osrelease"
+    (devices / "usb1").mkdir(parents=True)
+    (devices / "usb1" / "idVendor").write_text("1d6b\n")
+    (devices / "usb1" / "idProduct").write_text("0002\n")
+    release.write_text("6.6.87.2-microsoft-standard-WSL2\n")
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.setattr(cli, "local_usb_ids", partial(local_usb_ids, devices, release))
+    assert run("live") == 1
+    assert live_mode == [] and fake.injected == []
+    assert "WSL" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("found", "missing"),
+    [
+        (set(), True),
+        ({"tkinter"}, True),  # a Python that was built without Tk
+        ({"_tkinter"}, True),
+        ({"tkinter", "_tkinter"}, False),
+    ],
+)
+def test_tk_is_looked_for_without_loading_it(monkeypatch, found, missing):
+    monkeypatch.setattr(
+        cli.importlib.util, "find_spec", lambda name: name if name in found else None
+    )
+    assert cli._tk_is_missing() is missing
+
+
+def test_the_help_does_not_tie_live_to_one_system(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    assert "(Windows)" not in capsys.readouterr().out
+
+
+def test_live_without_tk_says_how_to_get_it(fake, live_mode, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_tk_is_missing", lambda: True)
+    assert run("live") == 1
+    assert fake.sent == [] and live_mode == []
+    assert "python3-tkinter" in capsys.readouterr().err
 
 
 def test_every_strange_reply_is_shown_once(fake, live_mode, monkeypatch, capsys):

@@ -52,6 +52,8 @@ Use the other computer as if its keyboard and mouse were in front of you:
 ch9329 --port COM5 live
 ```
 
+On Linux the port has a name such as `/dev/ttyUSB0`. Read "Live mode on Linux" below first.
+
 A window opens and starts at once, with no `go` prompt. While it says **LIVE**,
 your keys go to the other computer. The large dark area stands for its screen:
 point, click, drag and scroll there. Make the window bigger for finer control.
@@ -89,6 +91,39 @@ this one to carry on. Close it, or press Alt+F4, to stop.
   with Type clipboard, which allows for it. The window says when it is on.
 - It needs Tk, which the standard Python installer for Windows includes.
 
+### Live mode on Linux
+
+**Not tried on a real Linux desktop yet.** It is written from the source code of Tk and
+the X server, and tested against a simulated window. Start with the trial below.
+
+- **Try the window without a board first:** `python scripts/try_window.py`. It opens no
+  serial port. Type, click and scroll in it, and it prints what would be sent, such as
+  `Keys   ctrl + shift + a`.
+- **Install Tk**, which is a separate package: `sudo dnf install python3-tkinter` on
+  Fedora, `sudo apt install python3-tk` on Debian and Ubuntu.
+- **The window is an X11 window.** On a Wayland desktop, which Fedora uses, it runs
+  through XWayland. Fedora installs that already.
+- **Your desktop keeps its own shortcuts**, as Windows does. On GNOME these include the
+  Super key, Alt+Tab, Alt+F4, Print Screen and Ctrl+Alt+Delete. Use the buttons for
+  them. Alt+F4 closes the window.
+- **A Super combo your desktop has no use for**, such as Super+R, is passed on with the
+  Windows key.
+- **After the GNOME overview or the Alt+Tab switcher was open**, the window may still
+  say LIVE although your keys no longer reach it. Click another window, then this one.
+  A click on the dark area alone would be sent to the other computer.
+- **A character made from several keys**, with a dead key or the Compose key, is not
+  sent. The window says so.
+- **A key your desktop took part of may be skipped once.** If a key's release never
+  reached the window, its next press counts as a repeat, and repeats are dropped while
+  the board is busy.
+- **The same-computer check reads `/sys/bus/usb/devices`.** Where Linux does not have
+  that folder, as in some containers, `live` refuses to start. It also refuses inside
+  WSL, which lists only what Windows hands over to it.
+- **Do not run `live` in a virtual machine on the computer that holds the board.** The
+  check only sees what is plugged into the system it runs in, so it cannot tell.
+- **If keys arrive in the wrong order or not at all**, an input method may be taking
+  them. Start it with `XMODIFIERS=@im=none` in front of the command.
+
 ## Development
 
 The same on every platform, with the virtual environment active:
@@ -101,4 +136,5 @@ The same on every platform, with the virtual environment active:
 | `python scripts/build_demo.py` | Refresh the examples in `demo.html` |
 
 On Windows, `./scripts/enumerate-usb.ps1` lists the board and the serial ports. Its
-normal output hides serial numbers. Keep `-Full` output in `private/`.
+normal output hides serial numbers. Keep `-Full` output in `private/`. On Linux, `lsusb`
+lists the board as `1a86:e129`.

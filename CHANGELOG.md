@@ -10,7 +10,7 @@
 - `scripts/enumerate-usb.ps1` to record USB devices and serial ports.
 - Tests against a simulated chip, README, findings, and ADR 0001.
 - MIT license.
-- `live`: pass typing and mouse use to the other computer (Windows), with buttons
+- `live`: pass typing and mouse use to the other computer, with buttons
   for the keys Windows keeps for itself. Shift, Ctrl and Alt work with clicks,
   drags and scrolling.
 - `live`: type the clipboard, wait for a target that restarts, and show its Caps Lock.
@@ -19,6 +19,10 @@
 - Eric's Engineering Constitution as a submodule, with its checks on GitHub.
 - A demo page, a drawn plate, requirements with traced tests, and a threat model.
 - `scripts/doctor.py` names anything missing from your setup.
+- `live` on Linux, in an X11 window (XWayland on a Wayland desktop). Written from the
+  source code of Tk and the X server, and not tried on a real Linux desktop yet.
+- `scripts/try_window.py` opens the live window with no board and prints what each key
+  and mouse action would send.
 
 ### Changed
 

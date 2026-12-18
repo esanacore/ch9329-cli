@@ -1,6 +1,7 @@
 """Command line for a CH9329 board."""
 
 import argparse
+import importlib.util
 import re
 import sys
 import threading
@@ -22,6 +23,7 @@ from ch9329_cli.device import (
     open_port,
 )
 from ch9329_cli.keymap import parse_combo, text_to_strokes
+from ch9329_cli.linux import local_usb_ids
 from ch9329_cli.live import SameComputerError, run_live
 from ch9329_cli.protocol import Ch9329Error, ProtocolError
 from ch9329_cli.windows import local_hid_ids
@@ -33,6 +35,11 @@ Check, in this order:
   3. No jumper caps on CFG0/CFG1. In the other serial modes the chip may type
      these bytes on the target, so check this before trying again.
   4. The baud rate. The factory default is 9600."""
+
+NO_TK_HELP = """\
+live mode needs Tk, which this Python does not have. Install it with:
+  Fedora:          sudo dnf install python3-tkinter
+  Debian, Ubuntu:  sudo apt install python3-tk"""
 
 
 LOG_CLOSE_S = 2.0  # how long to wait for the last lines of a log
@@ -232,10 +239,23 @@ def _log_changes(chip: Ch9329, path: Path | None) -> Iterator[None]:
 
 
 def _cmd_live(chip: Ch9329, args: argparse.Namespace) -> None:
-    if sys.platform != "win32":
-        raise UserError("live mode only works on Windows for now")
+    if sys.platform not in ("win32", "linux"):
+        raise UserError("live mode only works on Windows and Linux for now")
+    if _tk_is_missing():
+        raise UserError(NO_TK_HELP)
     with _log_changes(chip, args.log):
         _live(chip)
+
+
+def _tk_is_missing() -> bool:
+    # Both parts: a Python built without Tk has the first but not the second.
+    parts = ("tkinter", "_tkinter")
+    return any(importlib.util.find_spec(part) is None for part in parts)
+
+
+def _local_ids() -> set[tuple[int, int]]:
+    """Return the USB IDs of what is plugged into this computer."""
+    return local_usb_ids() if sys.platform == "linux" else local_hid_ids()
 
 
 def _live(chip: Ch9329) -> None:
@@ -247,7 +267,7 @@ def _live(chip: Ch9329) -> None:
     board = (config.vid, config.pid)
 
     def board_is_here() -> bool:
-        return board in local_hid_ids()
+        return board in _local_ids()
 
     if board_is_here():
         raise SameComputerError()
@@ -309,7 +329,7 @@ def build_parser() -> argparse.ArgumentParser:
     click.set_defaults(run=_cmd_mouse_click)
 
     live = commands.add_parser(
-        "live", help="pass your typing and mouse to the other computer (Windows)"
+        "live", help="pass your typing and mouse to the other computer"
     )
     live.add_argument(
         "--log",

@@ -3,7 +3,8 @@
 Last updated 2026-12-17. The board enumerates over USB as a CH9329 and answers
 CH9329 commands over serial. Every command works on it,
 with two gaps: `live` has not been used with a second computer yet, and middle click has
-not been tried.
+not been tried. Everything here was done from Windows. Nothing has been run on Linux
+except the tests.
 
 ## What it is
 
@@ -47,6 +48,7 @@ What the photos show:
 | `mouse-move --screen` works on real hardware | Confirmed | Within 1 pixel, see "Mouse results" |
 | `mouse-click left` works on real hardware | Confirmed | Windows saw the button go down, then up 82 ms later |
 | `live` refuses when the board is in the same computer | Confirmed | Run on the real board, which was plugged into the laptop |
+| `live` works from a Linux desktop | **Untested** | Written from the source code of Tk and the X server, and run against a simulated window only. See [ADR 0005](adr/0005-live-mode-on-linux.md) |
 | `live` types and moves the mouse on another computer | **Untested** | Window, keys and mouse checked against a simulated chip. Needs a second computer |
 | What the board answers while the target is off, restarting or asleep | **Untested** | `live` copes with silence, rejections, and the documented USB and sleep bytes (Protocol V1.3, section 2.2.1) |
 | `info` reports Caps Lock when it is on | Documented | Section 2.2.1. Only "off" has been seen. Type clipboard in `live` relies on it |

@@ -12,6 +12,9 @@ sys.path.append(str(ROOT / "scripts"))
 
 import build_demo
 import doctor
+import try_window
+
+from fake_chip import frame
 
 PACKAGE = ROOT / "ch9329_cli"
 # Run as "python -m ch9329_cli"; it only starts the CLI.
@@ -97,3 +100,42 @@ def test_doctor_names_each_missing_thing(tmp_path):
     assert "3.10" in problems[0]
     assert problems[1] == "no_such_module is missing. Do this."
     assert "submodule" in problems[2]
+
+
+@pytest.mark.parametrize(
+    ("command", "data", "meaning"),
+    [
+        (0x02, "03 00 04 00 00 00 00 00", "Keys   ctrl + shift + a"),
+        (0x02, "08 00 00 00 00 00 00 00", "Keys   win"),
+        (0x02, "00 00 28 00 00 00 00 00", "Keys   enter"),
+        (0x02, "00 00 00 00 00 00 00 00", "Keys   (let go)"),
+        (0x04, "02 00 00 00 00 00 00", "Mouse  0% across, 0% down"),
+        (
+            0x04,
+            "02 05 FF 0F FF 07 FF",
+            "Mouse  100% across, 49% down, holding left + middle, wheel -1",
+        ),
+        (0x01, "", None),  # asking how the board is does nothing at the target
+    ],
+)
+def test_the_window_trial_says_what_each_frame_would_do(command, data, meaning):
+    assert try_window.explain(frame(command, bytes.fromhex(data))) == meaning
+
+
+def test_the_window_trial_needs_no_board(monkeypatch, capsys):
+    chips = []
+    monkeypatch.setattr(try_window.cli, "_tk_is_missing", lambda: False)
+    monkeypatch.setattr(
+        try_window.live, "run_live", lambda chip, here: chips.append((chip, here()))
+    )
+    assert try_window.main() == 0
+    ((chip, board_is_here),) = chips
+    chip.press_keys(0, (0x04,))
+    assert not board_is_here
+    assert "Keys   a\nKeys   (let go)" in capsys.readouterr().out
+
+
+def test_the_window_trial_says_how_to_get_tk(monkeypatch, capsys):
+    monkeypatch.setattr(try_window.cli, "_tk_is_missing", lambda: True)
+    assert try_window.main() == 1
+    assert "python3-tkinter" in capsys.readouterr().err

@@ -33,3 +33,4 @@ Newest first.
 | Date | Session | Topics |
 | --- | --- | --- |
 | 2026-12-17 | [Build the tool and adopt the constitution](2026-12-17-adopt-the-constitution.md) | constitution, submodule, CH9329, live mode, same-computer check, stuck key, demo, traceability, README |
+| 2026-12-17 | [Live mode on Linux](2026-12-17-live-mode-on-linux.md) | Linux, Fedora, live mode, X11, XWayland, Wayland, Tk, tkinter, key repeat, mouse wheel, Qt, PySide6, sysfs, dialout, try_window |

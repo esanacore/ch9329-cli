@@ -13,6 +13,7 @@ flowchart TD
     cli["cli.py<br/>commands, warnings"] --> live["live.py<br/>window, sending queue"]
     cli --> device
     cli --> windows["windows.py<br/>device list, focus"]
+    cli --> linux["linux.py<br/>device list"]
     live --> device["device.py<br/>exchange, allowlist, release"]
     live --> windows
     device --> protocol["protocol.py<br/>frames"]
@@ -21,6 +22,10 @@ flowchart TD
 ```
 
 `cli.py` and `live.py` also use `protocol.py` and `keymap.py` directly.
+
+The live window is written for Windows key codes and events. On Linux, `live.py` turns
+each X11 event into what Windows would have reported, before anything else sees it
+([ADR 0005](adr/0005-live-mode-on-linux.md)).
 
 ## Data Flow
 
@@ -39,7 +44,8 @@ checks that the board is not in this computer.
 
 ## Key Technologies
 
-Python 3.10+, [pyserial](OTS_SOFTWARE.md), and Tk for the live window.
+Python 3.10+, [pyserial](OTS_SOFTWARE.md), and Tk for the live window. On Linux, Tk
+draws through X11, which a Wayland desktop provides as XWayland.
 
 ## Module Layers
 
@@ -52,9 +58,10 @@ a handful of files.
 | `protocol` | — |
 | `keymap` | — |
 | `windows` | — |
+| `linux` | — |
 | `device` | `protocol`, `keymap` |
 | `live` | `protocol`, `keymap`, `windows`, `device` |
-| `cli` | `protocol`, `keymap`, `windows`, `device`, `live` |
+| `cli` | `protocol`, `keymap`, `windows`, `linux`, `device`, `live` |
 
 `protocol` and `keymap` do no input or output at all, so they can be tested exactly.
 

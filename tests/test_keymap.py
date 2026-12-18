@@ -8,6 +8,7 @@ from ch9329_cli.keymap import (
     MODIFIERS,
     NAMED_KEYS,
     VIRTUAL_KEYS,
+    X11_KEYS,
     parse_combo,
     text_to_strokes,
     undo_caps_lock,
@@ -130,3 +131,40 @@ def test_caps_lock_only_changes_letters():
     flipped = undo_caps_lock(strokes)
     assert flipped[:2] == text_to_strokes("Az")
     assert flipped[2:] == strokes[2:]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "code"),
+    [
+        (ord("a"), 0x04),
+        (ord("A"), 0x04),  # the same key: Shift comes from the event, not the name
+        (ord("1"), 0x1E),
+        (ord("!"), 0x1E),
+        (ord("~"), 0x35),
+        (ord(" "), 0x2C),
+        (0xFF0D, 0x28),  # Return
+        (0xFE20, 0x2B),  # Shift+Tab has its own name
+        (0xFFFF, 0x4C),  # Delete
+        (0xFFC9, 0x45),  # F12
+        (0xFFB7, 0x24),  # keypad 7 with Num Lock on types 7
+        (0xFF95, 0x4A),  # keypad 7 with Num Lock off is Home
+        (0xFF8D, 0x28),  # keypad Enter
+    ],
+)
+def test_x11_keys_reach_the_same_codes_as_windows_keys(symbol, code):
+    assert VIRTUAL_KEYS[X11_KEYS[symbol]] == code
+
+
+def test_every_key_windows_can_send_has_an_x11_name():
+    assert set(X11_KEYS.values()) >= set(VIRTUAL_KEYS)
+
+
+def test_x11_keys_cover_all_printable_ascii():
+    printable = string.ascii_letters + string.digits + string.punctuation + " "
+    assert all(ord(character) in X11_KEYS for character in printable)
+    assert 0x0A not in X11_KEYS  # Enter and Tab have names, not character codes
+
+
+def test_x11_keys_that_are_not_sent_are_the_modifiers():
+    silent = {key for key in X11_KEYS.values() if key not in VIRTUAL_KEYS}
+    assert silent == {0x5B, 0x5C, *range(0xA0, 0xA6)}

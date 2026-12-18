@@ -27,7 +27,7 @@ and mouse half of a do-it-yourself KVM, for people comfortable with a few wires.
 | `key COMBO` | Press a combo such as `ctrl+alt+delete` | **Yes** |
 | `mouse-move X Y [--screen WxH]` | Move by an offset, or to a position | **Yes** |
 | `mouse-click [left\|right\|middle]` | Click where the pointer is | **Yes** |
-| `live [--log FILE]` | Pass your typing and mouse across as you use them (Windows) | **Yes** |
+| `live [--log FILE]` | Pass your typing and mouse across as you use them (Windows, Linux) | **Yes** |
 
 `info` and `read-config` are only harmless with the CFG0 and CFG1 jumper caps off.
 Otherwise the chip may type their bytes on the target.
@@ -52,8 +52,9 @@ are blocked in `device.py`.
 ## Quick Start
 
 Needs Python 3.10 or newer. Supported on Windows 11, where it is developed and used.
-On Linux the tests pass but it has not been used with a board. macOS is untested.
-`live` only works on Windows.
+On Linux the tests pass, but it has not been used with a board, and the `live` window
+has not been opened on a real Linux desktop yet. macOS is untested, and `live` does not
+run there.
 
 <details open>
 <summary>Windows (PowerShell)</summary>
@@ -98,7 +99,9 @@ python -m serial.tools.list_ports -v     # e.g. /dev/ttyUSB0
 ch9329 --port /dev/ttyUSB0 info
 ```
 
-You may need to join the `dialout` group to open the port.
+To open the port, join the `dialout` group with `sudo usermod -aG dialout $USER`, then
+log out and in again. `live` also needs Tk: `sudo dnf install python3-tkinter` on Fedora,
+`sudo apt install python3-tk` on Debian and Ubuntu.
 
 </details>
 
@@ -127,6 +130,7 @@ ch9329_cli/
 ├── keymap.py     ← US layout and key names (no I/O)
 ├── device.py     ← serial exchange, command allowlist, always-release
 ├── windows.py    ← asks Windows about devices, focus and buttons
+├── linux.py      ← asks Linux which USB devices are plugged in
 ├── live.py       ← live mode: window, keys, mouse, sending queue
 └── cli.py        ← commands, warnings, confirmation
 tests/            ← unit tests, a simulated chip, checks on the docs

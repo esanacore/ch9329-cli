@@ -19,7 +19,7 @@ Declared in `pyproject.toml`. Names match it exactly, because
 
 | Component ID | Name | Version | Supplier / Maintainer | Purpose | License | Risk | Verification | Anomaly Review | Update Policy | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| OTS-101 | Python, with Tk | 3.10 or newer | Python Software Foundation | Runtime, and the live window | PSF-2.0, TCL | Low | Tests run on the oldest and the current version | https://github.com/python/cpython/issues — not reviewed yet | `.python-version`, by hand | Active |
+| OTS-101 | Python, with Tk | 3.10 or newer | Python Software Foundation | Runtime, and the live window | PSF-2.0, TCL | Low | Tests run on the oldest and the current version. Linux packages Tk separately, as 8.6 or 9.0; live mode allows for both but has not run there | https://github.com/python/cpython/issues — not reviewed yet | `.python-version`, by hand | Active |
 | OTS-102 | CH9329 firmware | V1.4 | WCH | The chip on the board | Proprietary | Medium | Every command tried on the real board except middle click and live mode; see `docs/findings.md` | No public tracker known | Cannot be updated by this tool | Active |
 | OTS-103 | GitHub Actions `checkout`, `setup-python` | Pinned by commit in `.github/workflows/` | GitHub | Run the checks | MIT | Low | Pinned by full commit, read-only token except to publish the wiki | https://github.com/actions/checkout/issues — not reviewed yet | Dependabot | Active |
 | OTS-104 | Eric's Engineering Constitution | `constitution/VERSION` | esanacore | Shared rules and the scripts that check them | See `constitution/LICENSE` | Low | Pinned as a Git submodule | https://github.com/esanacore/engineering-constitution/issues — not reviewed yet | Dependabot | Active |

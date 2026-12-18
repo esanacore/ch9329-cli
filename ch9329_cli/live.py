@@ -1,6 +1,6 @@
 """Live mode: pass typing and mouse use in a window to the target computer.
 
-Each key is sent as a quick press and release, never held down. Windows can
+Each key is sent as a quick press and release, never held down. The system can
 take the focus away at any moment (Alt+Tab, Win+L), and the window would then
 never hear that a key was let go.
 
@@ -8,12 +8,16 @@ Mouse buttons do have to be held, for dragging, and Shift, Ctrl and Alt with
 them. They are let go when the focus is lost, when Windows says no button is
 down any more, and when live mode ends.
 
+Keys are Windows virtual-key codes throughout. On Linux, where Tk shows its
+windows through X11, each event is first put into the form Windows gives it.
+
 When the board stops answering, for example because the target restarts, live
 mode waits for it. Nothing typed meanwhile is kept, and everything is let go
 before it carries on.
 """
 
 import signal
+import sys
 import threading
 import time
 from collections import deque
@@ -25,6 +29,7 @@ from functools import partial
 from ch9329_cli import windows
 from ch9329_cli.device import Ch9329, NoReplyError, ReleaseError
 from ch9329_cli.keymap import (
+    X11_KEYS,
     ALT,
     CTRL,
     NAMED_KEYS,
@@ -45,18 +50,28 @@ from ch9329_cli.protocol import (
 
 # Modifier bits in a Tk key event on Windows.
 TK_SHIFT = 0x0001
+TK_CTRL = 0x0004
 TK_ALT = 0x20000
-TK_MODIFIERS = {TK_SHIFT: SHIFT, 0x0004: CTRL, TK_ALT: ALT}
+# No Tk event has this bit. It is set for a Windows key that reached the window
+# as a modifier, which Windows itself never lets happen.
+TK_WIN = 1 << 32
+TK_MODIFIERS = {TK_SHIFT: SHIFT, TK_CTRL: CTRL, TK_ALT: ALT, TK_WIN: WIN}
+
+# On X11, Shift and Ctrl have the same bits, but Alt is "Mod1" and Super "Mod4".
+X11_ALT = 0x0008
+X11_SUPER = 0x0040
 
 # Shift, Ctrl, Alt, and the Windows keys. Pressed alone, they send nothing.
 MODIFIER_KEYS = {0x10, 0x11, 0x12, 0x5B, 0x5C, *range(0xA0, 0xA6)}
+SHIFT_KEYS = {0x10, 0xA0, 0xA1}
+KEYPAD_DIGITS = {*range(0x60, 0x6A), 0x6E}  # and the decimal point
 
 # Caps Lock, Num Lock, Scroll Lock: each extra press would flip them again.
 LOCK_KEYS = {0x14, 0x90, 0x91}
 
 VK_F4 = 0x73
 
-# Windows on this computer keeps these for itself, so each one gets a button.
+# The system on this computer keeps these for itself, so each one gets a button.
 BUTTONS: dict[str, Stroke] = {
     "Windows key": (WIN, 0),  # 0 is "no other key"
     "Alt+Tab": (ALT, NAMED_KEYS["tab"]),
@@ -72,6 +87,15 @@ STOP_TYPING = "Stop typing"
 TK_BUTTONS = {1: 0x01, 2: 0x04, 3: 0x02}
 
 WHEEL_NOTCH = 120  # what Windows reports for one click of a mouse wheel
+
+# Before version 8.7, Tk on X11 reports the wheel as presses of these buttons.
+X11_BUTTONS = 0x0700  # left, middle and right, in an X11 event's state
+X11_WHEEL_BUTTONS = {4: WHEEL_NOTCH, 5: -WHEEL_NOTCH}
+
+# X11 reports a held key as let go and pressed again, over and over. Both events
+# of a repeat carry the same time, so a release is held back this long to see
+# whether such a press follows it.
+X11_RELEASE_WAIT_MS = 20
 
 # A click this soon after the window got the focus is the one that activated it.
 ACTIVATION_S = 0.3
@@ -108,6 +132,16 @@ class SameComputerError(Ch9329Error):
             "the board's USB plug is in this computer. Every key would come back "
             "and be sent again, without end. Plug the board into the other computer "
             "and keep only the serial adapter here."
+        )
+
+
+class NoWindowError(Ch9329Error):
+    """The live window could not be opened."""
+
+    def __init__(self, reason: object) -> None:
+        super().__init__(
+            f"the live window could not be opened: {reason}. On Linux it needs "
+            "a desktop session with X11, which Wayland desktops provide too."
         )
 
 
@@ -577,6 +611,159 @@ def _interrupts_noted() -> Iterator[list[int]]:
             signal.signal(number, handler)
 
 
+class _WindowsHost:
+    """What the live window asks Windows, where Tk's events need no changes."""
+
+    wheel_buttons = False
+
+    def __init__(self, forget: Callable[[int | None], None]) -> None:
+        self._forget = forget  # told about each key that is let go
+
+    def before_window(self) -> None:
+        windows.disable_input_methods()
+
+    def after_window(self, tk, root) -> None:
+        pass
+
+    def has_focus(self, root) -> bool:
+        # Ask Windows, because Tk reports focus even when Windows refused it.
+        return windows.is_foreground(int(root.wm_frame(), 16))
+
+    def state(self, event) -> int:
+        return event.state
+
+    def key_down(self, event) -> tuple[int | None, int]:
+        return event.keycode, event.state
+
+    def key_up(self, event) -> None:
+        self._forget(event.keycode)
+
+    def pointer(self, event) -> bool:
+        return False  # the regular check asks Windows about the buttons
+
+    def button(self, event, down: bool) -> None:
+        pass
+
+    def focus_lost(self) -> None:
+        pass
+
+    def button_is_down(self) -> bool:
+        return windows.is_mouse_button_down()
+
+    def is_sideways(self, event) -> bool:
+        # Tk reports sideways scrolling as Shift + wheel. The chip has none.
+        return bool(event.state & TK_SHIFT) and not windows.is_shift_down()
+
+
+class _X11Host:
+    """The same for X11, which is how Tk shows its windows on Linux.
+
+    It turns each event into what Windows would have reported, so that the rest
+    of live mode is the same on both.
+    """
+
+    wheel_buttons = False
+
+    def __init__(self, forget: Callable[[int | None], None]) -> None:
+        self._forget = forget
+        self._root = None
+        self._shift = False  # whether Shift is down, as far as the events tell
+        self._button = False  # the same for the mouse buttons
+        # By X11 key code, which says which physical key it is. Tk can give a
+        # key one name when it is pressed and another when it is let go.
+        self._keys: dict[int, int | None] = {}  # the key each one was taken for
+        self._released: dict[int, tuple[int, object]] = {}  # time and timer
+
+    def before_window(self) -> None:
+        pass
+
+    def after_window(self, tk, root) -> None:
+        system = root.tk.call("tk", "windowingsystem")
+        if system != "x11":  # a Tk built for Wayland may report events differently
+            raise NoWindowError(f"this Tk uses {system}, and live mode only knows x11")
+        self._root = root
+        self.wheel_buttons = tk.TkVersion < 8.7
+
+    def has_focus(self, root) -> bool:
+        return root.focus_displayof() is not None
+
+    def state(self, event) -> int:
+        alt = TK_ALT if event.state & X11_ALT else 0
+        return event.state & (TK_SHIFT | TK_CTRL) | alt
+
+    def key_down(self, event) -> tuple[int | None, int]:
+        """Return the key that was pressed and what was held with it."""
+        code, state = event.keycode, self.state(event)
+        if event.state & X11_SUPER:
+            state |= TK_WIN  # for keys only: the mouse never holds the Windows key
+        if code == 0:
+            # A character put together from several keys, which the chip cannot
+            # be told to type. It has no key of its own, so it is not sent.
+            return None, state
+        if code in self._released:
+            time, timer = self._released.pop(code)
+            self._root.after_cancel(timer)
+            if event.time != time:  # really let go, and now pressed again
+                self._forget(self._keys.pop(code, None))
+        key = self._keys.setdefault(code, X11_KEYS.get(event.keysym_num))
+        self._shift = key in SHIFT_KEYS or bool(event.state & TK_SHIFT)
+        if key in KEYPAD_DIGITS:
+            # X11 needs Shift for a keypad digit while Num Lock is off. Sent on,
+            # it would turn the digit into a symbol.
+            state &= ~TK_SHIFT
+        return key, state
+
+    def key_up(self, event) -> None:
+        """Hold a release back until it is clear that it is not part of a repeat."""
+        code = event.keycode
+        key = self._keys.get(code, X11_KEYS.get(event.keysym_num))
+        self._shift = key not in SHIFT_KEYS and bool(event.state & TK_SHIFT)
+        if code in self._released:
+            return
+
+        def expire() -> None:
+            del self._released[code]
+            self._forget(self._keys.pop(code, None))
+
+        timer = self._root.after(X11_RELEASE_WAIT_MS, expire)
+        self._released[code] = (event.time, timer)
+
+    def pointer(self, event) -> bool:
+        """Note what is held down, from an event that says so truthfully.
+
+        Return True if no button is down any more.
+        """
+        self._shift = bool(event.state & TK_SHIFT)
+        self._button = bool(event.state & X11_BUTTONS)
+        return not self._button
+
+    def button(self, event, down: bool) -> None:
+        """The same for a button event, which reports how things were before it."""
+        self._shift = bool(event.state & TK_SHIFT)
+        bit = 0x80 << event.num
+        after = event.state | bit if down else event.state & ~bit
+        self._button = bool(after & X11_BUTTONS)
+
+    def focus_lost(self) -> None:
+        """Forget held keys, because their key-up events go elsewhere."""
+        for _, timer in self._released.values():
+            self._root.after_cancel(timer)
+        self._released.clear()
+        self._keys.clear()
+        self._shift = False
+        self._button = False
+
+    def button_is_down(self) -> bool:
+        # Tk cannot ask X11, but every pointer event says which buttons are
+        # down. That catches a button-up that went to some other window.
+        return self._button
+
+    def is_sideways(self, event) -> bool:
+        # Tk marks sideways scrolling by setting Shift, or before version 8.7
+        # by flipping it. Either way it then disagrees with the real key.
+        return bool(event.state & TK_SHIFT) != self._shift
+
+
 def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
     import tkinter as tk  # here, so the other commands work without Tk
 
@@ -584,8 +771,18 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
     mouse = LiveMouse(sender)
     failure: list[BaseException] = []
 
-    windows.disable_input_methods()
-    root = tk.Tk()
+    host_type = _X11Host if sys.platform == "linux" else _WindowsHost
+    host = host_type(keyboard.key_up)
+    host.before_window()
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        raise NoWindowError(error) from None
+    try:
+        host.after_window(tk, root)
+    except BaseException:
+        root.destroy()
+        raise
     root.title("CH9329 live")
     status = tk.Label(root, font=("Segoe UI", 12), fg="white", pady=6)
     status.pack(side="top", fill="x")
@@ -665,8 +862,7 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
     root.minsize(bottom.winfo_reqwidth() + 8, 300)  # no button may be cut off
 
     def check_focus(event: tk.Event | None = None) -> None:
-        # Ask Windows, because Tk reports focus even when Windows refused it.
-        mouse.set_live(windows.is_foreground(int(root.wm_frame(), 16)))
+        mouse.set_live(host.has_focus(root))
         show_state()
 
     def show_state() -> None:
@@ -697,20 +893,22 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
 
     def on_key_down(event: tk.Event) -> str:
         nonlocal message
-        if event.keycode == VK_F4 and event.state & TK_ALT:
+        key, state = host.key_down(event)
+        if key == VK_F4 and state & TK_ALT:
             root.quit()  # Alt+F4 closes this window, not one on the target
             return "break"
-        known = keyboard.key_down(event.keycode, event.state)
-        if event.keycode not in MODIFIER_KEYS:
+        known = keyboard.key_down(key, state)
+        if key not in MODIFIER_KEYS:
             message = HELP if known else UNSUPPORTED
             show_state()
         return "break"  # keep Tk from acting on Tab, Alt or F10 itself
 
     def on_key_up(event: tk.Event) -> str:
-        keyboard.key_up(event.keycode)
+        host.key_up(event)
         return "break"
 
     def on_focus_out(event: tk.Event) -> None:
+        host.focus_lost()
         keyboard.focus_lost()
         mouse.release()
         check_focus()
@@ -718,22 +916,32 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
     def follow(event: tk.Event) -> None:
         check_focus()
         size = pad.winfo_width(), pad.winfo_height()
-        mouse.move(event.x, event.y, *size, event.state)
+        mouse.move(event.x, event.y, *size, host.state(event))
+
+    def on_motion(event: tk.Event) -> None:
+        if host.pointer(event) and mouse.holding:
+            mouse.release()  # where it was, and not after a drag to here
+        follow(event)
 
     def on_button_down(event: tk.Event) -> None:
-        follow(event)
-        mouse.button_down(event.num, event.state)
+        if host.wheel_buttons and event.num in X11_WHEEL_BUTTONS:
+            on_wheel(event, X11_WHEEL_BUTTONS[event.num])
+        else:
+            host.button(event, True)
+            follow(event)
+            mouse.button_down(event.num, host.state(event))
 
     def on_button_up(event: tk.Event) -> None:
-        follow(event)
-        mouse.button_up(event.num, event.state)
-
-    def on_wheel(event: tk.Event) -> None:
-        # Tk reports sideways scrolling as Shift + wheel too. The chip has none.
-        shift = event.state & TK_SHIFT
-        if not shift or windows.is_shift_down():
+        if not (host.wheel_buttons and event.num in X11_WHEEL_BUTTONS):
+            host.button(event, False)
             follow(event)
-            mouse.scroll(event.delta, event.state)
+            mouse.button_up(event.num, host.state(event))
+
+    def on_wheel(event: tk.Event, delta: int | None = None) -> None:
+        if not host.is_sideways(event):
+            follow(event)
+            amount = event.delta if delta is None else delta
+            mouse.scroll(amount, host.state(event))
 
     def on_touchpad_scroll(event: tk.Event) -> None:
         # Tk packs two signed 16-bit amounts together. The low one is vertical.
@@ -741,7 +949,7 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
         vertical = event.delta & 0xFFFF
         if vertical & 0x8000:
             vertical -= 0x10000
-        mouse.scroll(vertical, event.state)
+        mouse.scroll(vertical, host.state(event))
 
     def on_error(kind, error, traceback) -> None:
         # Tk would only print an error from a handler. Stop and report it.
@@ -753,8 +961,8 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
         timer = root.after(CHECK_EVERY_MS, check)
         if should_stop():
             root.quit()
-        # Catches a button-up that Windows sent to some other window.
-        if mouse.holding and not windows.is_mouse_button_down():
+        # Catches a button-up that went to some other window.
+        if mouse.holding and not host.button_is_down():
             mouse.release()
         check_focus()
 
@@ -764,8 +972,8 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
     root.bind("<KeyRelease>", on_key_up)
     root.bind("<FocusIn>", check_focus)
     root.bind("<FocusOut>", on_focus_out)
-    pad.bind("<Enter>", follow)
-    pad.bind("<Motion>", follow)
+    pad.bind("<Enter>", on_motion)
+    pad.bind("<Motion>", on_motion)
     pad.bind("<ButtonPress>", on_button_down)
     pad.bind("<ButtonRelease>", on_button_up)
     pad.bind("<MouseWheel>", on_wheel)
@@ -777,6 +985,7 @@ def _show_window(sender: LiveSender, should_stop: Callable[[], bool]) -> None:
         check_focus()
         root.mainloop()
     finally:
+        host.focus_lost()
         root.after_cancel(timer)
         root.destroy()
     if failure:

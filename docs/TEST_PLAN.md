@@ -13,7 +13,8 @@
   [findings.md](findings.md). These are never automated, because they type on somebody's
   computer.
 
-The tests open no windows and no serial ports.
+The tests open no windows and no serial ports. The live window is tested against a
+simulated Tk, fed the events that Windows and X11 are known to report.
 
 ## How to Run Tests
 
@@ -35,6 +36,7 @@ With the virtual environment active, the same on every platform:
 | Date | Overall coverage | Notes |
 | --- | --- | --- |
 | 2026-12-17 | 99% | Baseline, on Windows. The three files above are at 100% |
+| 2026-12-17 | 99% on Windows, 97% on Linux | With live mode for Linux. `linux.py` is at 100%. The Linux figure is lower because `windows.py` cannot run there |
 
 ## Coverage Gap Log
 
@@ -43,6 +45,7 @@ With the virtual environment active, the same on every platform:
 | GAP-001 | Live mode with a second computer, including restart and sleep | High | FR-007, FR-008, FR-009, FR-010 | Open | `TODO.md`, Testing |
 | GAP-002 | Middle click on the real board | Low | FR-006 | Open | `TODO.md`, Testing |
 | GAP-003 | Any command on macOS, or with a board on Linux | Medium | n/a | Open | `TODO.md`, Documentation |
+| GAP-005 | The live window on a real Linux desktop: X11 and Wayland, Tk 8.6 and 9.0 | High | NFR-009 | Open | `TODO.md`, Testing |
 | GAP-004 | `__main__.py`, two lines that start the CLI | Low | n/a | Accepted | none |
 
 ## Requirement Coverage

@@ -4,6 +4,19 @@ The living roadmap. Finished items are removed; the changelog records them.
 
 ## Testing
 
+On Linux, before any board is connected (GAP-005):
+
+- [ ] Run `python scripts/try_window.py` on Fedora. Type letters, digits and symbols, hold
+  a key, use Ctrl, Shift and Alt combos, click, drag and scroll. Check each printed line
+  against what you did.
+- [ ] In the same window: hold Shift and scroll, scroll sideways if the mouse can, and
+  drag out of the window before letting go. Nothing should stay "holding".
+- [ ] Open the GNOME overview and come back. Note what the window said meanwhile, and
+  whether the first key afterwards is printed.
+- [ ] Note the Tk version in full, such as 9.0.2: `python -m tkinter` shows it. Held
+  keys are reported differently from 9.0.5 on.
+- [ ] Hold the Super key and press R. It should print `Keys   win + r`.
+
 These need the board.
 
 - [ ] Try `live`, including dragging, scrolling, Ctrl+click, the buttons and
@@ -35,6 +48,8 @@ Nothing known.
 ## Documentation
 
 - [ ] Try the Linux steps with a real board, and the macOS steps at all.
+- [ ] After the first trial on Fedora, decide whether to move the live window to Qt
+  ([ADR 0005](docs/adr/0005-live-mode-on-linux.md)).
 
 ## Nice-to-Have
 

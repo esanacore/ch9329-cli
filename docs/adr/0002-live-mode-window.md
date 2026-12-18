@@ -42,7 +42,8 @@ does not say LIVE when the target is gone.
 
 ## Consequences
 
-- Windows only for now, because the key codes and the device lookup are.
+- Written for Windows first, because the key codes and the device lookup are.
+  [ADR 0005](0005-live-mode-on-linux.md) adds Linux.
 - Keys that must be kept down do not work, and neither does a modifier
   alone. Keys that Windows keeps for itself have buttons instead.
 - Repeats the board cannot keep up with are dropped, so a held Backspace stops

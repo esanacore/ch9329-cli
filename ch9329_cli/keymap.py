@@ -146,6 +146,81 @@ def _build_virtual_keys() -> dict[int, int]:
 VIRTUAL_KEYS = _build_virtual_keys()
 
 
+def _build_x11_keys() -> dict[int, int]:
+    table = {
+        0xFF08: 0x08,  # BackSpace
+        0xFF09: 0x09,  # Tab
+        0xFE20: 0x09,  # ISO_Left_Tab, which is what X11 calls Shift+Tab
+        0xFF0D: 0x0D,  # Return
+        0xFF8D: 0x0D,  # KP_Enter
+        0xFF13: 0x13,  # Pause
+        0xFF6B: 0x13,  # Break, which is Ctrl+Pause
+        0xFFE5: 0x14,  # Caps_Lock
+        0xFF1B: 0x1B,  # Escape
+        0xFF55: 0x21,  # Prior (Page Up)
+        0xFF56: 0x22,  # Next (Page Down)
+        0xFF57: 0x23,  # End
+        0xFF50: 0x24,  # Home
+        0xFF51: 0x25,  # Left
+        0xFF52: 0x26,  # Up
+        0xFF53: 0x27,  # Right
+        0xFF54: 0x28,  # Down
+        0xFF61: 0x2C,  # Print
+        0xFF15: 0x2C,  # Sys_Req, which is Alt+Print
+        0xFF63: 0x2D,  # Insert
+        0xFFFF: 0x2E,  # Delete
+        0xFF67: 0x5D,  # Menu
+        0xFFAA: 0x6A,  # KP_Multiply
+        0xFFAB: 0x6B,  # KP_Add
+        0xFFAD: 0x6D,  # KP_Subtract
+        0xFFAE: 0x6E,  # KP_Decimal
+        0xFFAF: 0x6F,  # KP_Divide
+        0xFF7F: 0x90,  # Num_Lock
+        0xFF14: 0x91,  # Scroll_Lock
+        # The keypad with Num Lock off.
+        0xFF9A: 0x21,  # KP_Prior
+        0xFF9B: 0x22,  # KP_Next
+        0xFF9C: 0x23,  # KP_End
+        0xFF95: 0x24,  # KP_Home
+        0xFF96: 0x25,  # KP_Left
+        0xFF97: 0x26,  # KP_Up
+        0xFF98: 0x27,  # KP_Right
+        0xFF99: 0x28,  # KP_Down
+        0xFF9E: 0x2D,  # KP_Insert
+        0xFF9F: 0x2E,  # KP_Delete
+        # Keys that send nothing when pressed alone.
+        0xFFE1: 0xA0,  # Shift_L
+        0xFFE2: 0xA1,  # Shift_R
+        0xFFE3: 0xA2,  # Control_L
+        0xFFE4: 0xA3,  # Control_R
+        0xFFE9: 0xA4,  # Alt_L
+        0xFFEA: 0xA5,  # Alt_R
+        0xFFE7: 0xA4,  # Meta_L, which is Shift+Alt
+        0xFFE8: 0xA5,  # Meta_R
+        0xFE03: 0xA5,  # ISO_Level3_Shift (AltGr)
+        0xFFEB: 0x5B,  # Super_L
+        0xFFEC: 0x5C,  # Super_R
+    }
+    for n in range(12):
+        table[0xFFBE + n] = 0x70 + n  # F1 to F12
+    for n in range(10):
+        table[0xFFB0 + n] = 0x60 + n  # KP_0 to KP_9
+    # X11 names a character key by the character it types, shifted or not. Windows
+    # names the key itself, so "!" and "1" are the same key there.
+    main_keys = {
+        usage: key for key, usage in VIRTUAL_KEYS.items() if not 0x60 <= key <= 0x6F
+    }
+    for character, (_, usage) in CHARACTERS.items():
+        if character.isprintable():
+            table[ord(character)] = main_keys[usage]
+    return table
+
+
+# X11 key symbol to Windows virtual-key code, so that live mode on Linux can use
+# the same key handling as on Windows.
+X11_KEYS = _build_x11_keys()
+
+
 def text_to_strokes(text: str) -> list[Stroke]:
     """Convert text to strokes, refusing the whole text if any character is unknown."""
     text = text.replace("\r\n", "\n")

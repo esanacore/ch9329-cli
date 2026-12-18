@@ -267,12 +267,26 @@ class FakeTk:
         self.buttons = {}
         self.clipboard = None
         self.timers = {}
+        self.delays = {}
+        self.calls = []
+        self.tk = SimpleNamespace(call=self.call)
         self.running = False
         self.destroyed = False
 
     # The module: tkinter.Tk() and tkinter.Label()
     def Tk(self):
+        if self.no_display:
+            raise self.TclError("no display name and no $DISPLAY environment variable")
         return self
+
+    no_display = False
+    windowing_system = "x11"
+
+    def call(self, *args):
+        """Answer a Tcl command, as root.tk.call does."""
+        if args == ("tk", "windowingsystem"):
+            return self.windowing_system
+        self.calls.append(args)
 
     TkVersion = 9.0
     Event = object  # named in type hints, which Python reads at once before 3.14
@@ -332,9 +346,14 @@ class FakeTk:
 
     bind = protocol
 
+    def focus_displayof(self):
+        return self if self.foreground[0] else None
+
     def after(self, delay, handler):
-        self.timers[len(self.timers)] = handler
-        return len(self.timers) - 1
+        timer = len(self.delays)
+        self.timers[timer] = handler
+        self.delays[timer] = delay
+        return timer
 
     def after_cancel(self, timer):
         del self.timers[timer]
@@ -357,8 +376,10 @@ class FakeTk:
         except Exception as error:
             self.report_callback_exception(type(error), error, None)
 
-    def tick(self):
-        self.timers.pop(max(self.timers))()
+    def tick(self, delay=live.CHECK_EVERY_MS):
+        """Let the timers that were set for this delay run out."""
+        for timer in [timer for timer in self.timers if self.delays[timer] == delay]:
+            self.timers.pop(timer)()
 
     @property
     def status(self):
@@ -369,6 +390,7 @@ class FakeTk:
 def show(monkeypatch, sender):
     """Run the window code with a script, and return the fake window."""
     foreground = [True]
+    monkeypatch.setattr(live.sys, "platform", "win32")
     monkeypatch.setattr(
         live.windows, "is_foreground", lambda window: window == 0x2A and foreground[0]
     )
@@ -385,6 +407,24 @@ def show(monkeypatch, sender):
         tk.button_down = button_down
         monkeypatch.setitem(sys.modules, "tkinter", tk)
         live._show_window(sender, should_stop)
+        return tk
+
+    return run
+
+
+@pytest.fixture
+def show_x11(monkeypatch, sender):
+    """The same on Linux, where asking Windows anything is a mistake."""
+    monkeypatch.setattr(live.sys, "platform", "linux")
+    monkeypatch.setattr(live, "windows", None)
+    monkeypatch.setattr(live, "ACTIVATION_S", 0)
+
+    def run(script, version=8.6):
+        monkeypatch.setattr(FakeTk, "TkVersion", version)
+        tk = FakeTk(script)
+        tk.foreground = [True]
+        monkeypatch.setitem(sys.modules, "tkinter", tk)
+        live._show_window(sender, lambda: False)
         return tk
 
     return run
@@ -1613,3 +1653,447 @@ def test_good_idle_checks_do_not_excuse_rejected_keys(monkeypatch):
         seen = checks[0]
         wait_for(lambda: sender.error or (checks[0] > seen + 2 and not sender.away))
     assert isinstance(outcome(sender, chip), ChipError)
+
+
+# Live mode on Linux, where Tk reports keys and the wheel the way X11 does.
+
+X11_A, X11_SHIFT_L, X11_F4 = ord("a"), 0xFFE1, 0xFFC1
+KEYCODE_A, KEYCODE_SHIFT = 38, 50  # which physical key, as X11 numbers them
+
+
+def x11_key(tk, name, symbol=X11_A, keycode=KEYCODE_A, time=0, state=0):
+    return tk.fire(name, keysym_num=symbol, keycode=keycode, time=time, state=state)
+
+
+def test_x11_keys_are_named_by_what_they_type(show_x11, sender):
+    def script(tk):
+        assert x11_key(tk, "<KeyPress>", ord("A"), state=0x0001) == "break"
+        assert x11_key(tk, "<KeyRelease>", ord("A"), state=0x0001) == "break"
+        x11_key(tk, "<KeyPress>", ord("!"), keycode=10, state=0x0001)
+
+    tk = show_x11(script)
+    assert sender.strokes == [(SHIFT, A), (SHIFT, 0x1E)]
+    assert tk.destroyed and tk.timers == {}
+
+
+@pytest.mark.parametrize(
+    ("state", "modifiers"),
+    [
+        (0x0008, ALT),
+        (0x0005, CTRL | SHIFT),
+        (0x0012, 0),  # Caps Lock and Num Lock are on
+        (0x20000, 0),  # the bit Alt has on Windows
+    ],
+)
+def test_x11_has_its_own_bit_for_alt(show_x11, sender, state, modifiers):
+    show_x11(lambda tk: x11_key(tk, "<KeyPress>", state=state))
+    assert sender.strokes == [(modifiers, A)]
+
+
+def test_x11_has_its_own_bit_for_alt_with_the_mouse_too(show_x11, sender):
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=1, state=0x0008 | 0x0010)
+        assert sender.strokes[-1].modifiers == ALT
+        tk.fire("pad <Motion>", x=5, y=5, state=0x0008 | LEFT_DOWN)
+        assert sender.strokes[-1].modifiers == ALT
+        tk.fire("pad <ButtonRelease>", x=5, y=5, num=1, state=0x0008 | LEFT_DOWN)
+        assert sender.strokes[-1].buttons == 0
+
+    show_x11(script)
+
+
+def test_x11_the_super_key_held_with_a_key_is_the_windows_key(show_x11, sender):
+    """A desktop passes on the combos it has no use for, such as Super+R."""
+    super_l, r, usage_r = 0xFFEB, ord("r"), 0x15
+
+    def script(tk):
+        x11_key(tk, "<KeyPress>", super_l, keycode=133, state=0x0010)
+        x11_key(tk, "<KeyPress>", r, keycode=27, state=0x0040 | 0x0010)
+        x11_key(tk, "<KeyRelease>", r, keycode=27, state=0x0040 | 0x0010)
+        x11_key(tk, "<KeyRelease>", super_l, keycode=133, state=0x0040 | 0x0010)
+
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=1, state=0x0040)
+        assert sender.strokes[-1].modifiers == 0  # the mouse never holds it
+
+    show_x11(script)
+    assert sender.strokes[0] == (WIN, usage_r)
+    assert not any(isinstance(sent, tuple) for sent in sender.strokes[1:])
+
+
+def test_x11_a_character_made_from_several_keys_is_not_sent(show_x11, sender):
+    """Tk reports it with key code 0, and no key-up ever follows."""
+
+    def script(tk):
+        x11_key(tk, "<KeyPress>", ord("'"), keycode=0)
+        assert tk.labels[2].options["text"] == live.UNSUPPORTED
+        x11_key(tk, "<KeyPress>", ord('"'), keycode=0)
+        x11_key(tk, "<KeyPress>", time=5)  # an ordinary key still works
+
+    show_x11(script)
+    assert sender.strokes == [(0, A)]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "usage"),
+    [(0xFFB7, 0x24), (0xFFAE, 0x37)],  # keypad 7, keypad point
+)
+def test_x11_shift_for_a_keypad_digit_is_not_passed_on(show_x11, sender, symbol, usage):
+    """With Num Lock off, X11 needs Shift to give the digit at all."""
+
+    def script(tk):
+        x11_key(tk, "<KeyPress>", symbol, keycode=79, state=SHIFT_BIT)
+
+    show_x11(script)
+    assert sender.strokes == [(0, usage)]
+
+
+def test_x11_a_key_let_go_that_was_never_seen_pressed_does_no_harm(show_x11, sender):
+    """It was held while the focus came, and is pressed again at once."""
+
+    def script(tk):
+        x11_key(tk, "<KeyRelease>", time=100)
+        x11_key(tk, "<KeyPress>", time=105)
+
+    show_x11(script)
+    assert sender.strokes == [(0, A)]
+
+
+def test_x11_alt_f4_closes_the_window_and_is_not_sent(show_x11, sender):
+    def script(tk):
+        x11_key(tk, "<KeyPress>", X11_F4, keycode=70, state=0x0008)
+        assert not tk.running
+
+    show_x11(script)
+    assert sender.strokes == []
+
+
+def test_x11_a_held_key_repeats_only_while_the_board_keeps_up(show_x11, sender):
+    """X11 reports each repeat as the key let go and pressed again."""
+
+    def script(tk):
+        x11_key(tk, "<KeyPress>", time=100)
+        sender.typing = True
+        x11_key(tk, "<KeyRelease>", time=130)
+        x11_key(tk, "<KeyPress>", time=130)
+        sender.typing = False
+        x11_key(tk, "<KeyRelease>", time=190)
+        x11_key(tk, "<KeyPress>", time=190)
+        assert len(tk.timers) == 1  # no release is left waiting to be counted
+        tk.tick(live.X11_RELEASE_WAIT_MS)
+        sender.typing = True
+        x11_key(tk, "<KeyRelease>", time=250)
+        x11_key(tk, "<KeyPress>", time=250)  # still held, so still a repeat
+
+    show_x11(script)
+    assert sender.strokes == [(0, A)] * 2
+
+
+def test_x11_fast_typing_is_never_dropped(show_x11, sender):
+    def script(tk):
+        x11_key(tk, "<KeyPress>", time=100)
+        sender.typing = True
+        x11_key(tk, "<KeyRelease>", time=150)
+        x11_key(tk, "<KeyPress>", time=151)  # the same key again, very quickly
+
+    show_x11(script)
+    assert sender.strokes == [(0, A)] * 2
+
+
+def test_x11_a_key_let_go_is_forgotten_after_a_moment(show_x11, sender):
+    def script(tk):
+        x11_key(tk, "<KeyPress>", time=100)
+        x11_key(tk, "<KeyRelease>", time=150)
+        x11_key(tk, "<KeyRelease>", time=150)  # twice does no harm
+        tk.tick(live.X11_RELEASE_WAIT_MS)
+        sender.typing = True
+        x11_key(tk, "<KeyPress>", time=150)  # the same moment, but no repeat
+
+    show_x11(script)
+    assert sender.strokes == [(0, A)] * 2
+
+
+def test_x11_a_release_still_waiting_does_not_outlive_the_window(show_x11):
+    def script(tk):
+        x11_key(tk, "<KeyPress>", time=100)
+        x11_key(tk, "<KeyRelease>", time=150)
+        assert len(tk.timers) == 2
+
+    assert show_x11(script).timers == {}
+
+
+def test_x11_an_unknown_key_is_reported(show_x11, sender):
+    def script(tk):
+        x11_key(tk, "<KeyPress>", 0xE9, keycode=48)  # e with an acute accent
+        assert tk.labels[2].options["text"] == live.UNSUPPORTED
+        x11_key(tk, "<KeyRelease>", 0xE9, keycode=48)
+
+    show_x11(script)
+    assert sender.strokes == []
+
+
+def test_x11_newer_tk_repeats_only_the_press(show_x11, sender):
+    """From Tk 9.0.5 on, a held key looks the same as on Windows."""
+
+    def script(tk):
+        x11_key(tk, "<KeyPress>", time=100)
+        sender.typing = True
+        x11_key(tk, "<KeyPress>", time=130)
+        x11_key(tk, "<KeyPress>", time=160)
+        x11_key(tk, "<KeyRelease>", time=170)
+        tk.tick(live.X11_RELEASE_WAIT_MS)
+        x11_key(tk, "<KeyPress>", time=400)
+
+    show_x11(script, version=9.0)
+    assert sender.strokes == [(0, A)] * 2
+
+
+def test_x11_a_key_is_followed_even_if_its_name_changes(show_x11, sender):
+    """Tk before 9.0.5 calls a keypad key by another name when it is let go."""
+    keypad_1, keypad_end, keycode = 0xFFB1, 0xFF9C, 87
+
+    def script(tk):
+        x11_key(tk, "<KeyPress>", keypad_1, keycode, time=100, state=0x0010)
+        x11_key(tk, "<KeyRelease>", keypad_end, keycode, time=150, state=0x0010)
+        tk.tick(live.X11_RELEASE_WAIT_MS)
+        sender.typing = True  # a repeat would be skipped now, a new press is not
+        x11_key(tk, "<KeyPress>", keypad_1, keycode, time=200, state=0x0010)
+
+    show_x11(script)
+    assert sender.strokes == [(0, 0x1E)] * 2
+
+
+def wheel_and_buttons(strokes):
+    """The scroll steps among everything that was sent, keys left out."""
+    mouse = [action for action in strokes if not isinstance(action, tuple)]
+    return [(action.wheel, action.buttons) for action in mouse if action.wheel]
+
+
+def test_x11_older_tk_reports_the_wheel_as_buttons(show_x11, sender):
+    def script(tk):
+        for button in (4, 5):  # up, then down
+            tk.fire("pad <ButtonPress>", x=0, y=0, num=button)
+            tk.fire("pad <ButtonRelease>", x=0, y=0, num=button)
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=4, state=0x0008)
+
+    show_x11(script, version=8.6)
+    assert wheel_and_buttons(sender.strokes) == [(1, 0), (-1, 0), (1, 0)]
+    assert sender.strokes[-1].modifiers == ALT
+    assert not any(action.button_changed for action in sender.strokes)
+
+
+def test_x11_newer_tk_uses_those_numbers_for_the_side_buttons(show_x11, sender):
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=4)
+        tk.fire("pad <ButtonRelease>", x=0, y=0, num=4)
+        tk.fire("pad <MouseWheel>", x=0, y=0, delta=-120)
+
+    show_x11(script, version=9.0)
+    assert wheel_and_buttons(sender.strokes) == [(-1, 0)]
+    assert not any(action.button_changed for action in sender.strokes)
+
+
+SHIFT_BIT = 0x0001
+
+
+@pytest.mark.parametrize(
+    ("version", "name", "details"),
+    [
+        (9.0, "pad <MouseWheel>", {"delta": 120}),
+        (8.6, "pad <ButtonPress>", {"num": 4}),
+    ],
+)
+def test_x11_sideways_scrolling_is_told_apart_from_shift(
+    show_x11, sender, version, name, details
+):
+    """Tk marks sideways scrolling with the Shift bit, whatever the key does."""
+
+    def scroll(tk, state):
+        tk.fire(name, x=0, y=0, state=state, **details)
+        return wheel_and_buttons(sender.strokes)
+
+    def script(tk):
+        assert scroll(tk, SHIFT_BIT) == []  # sideways
+        assert scroll(tk, 0) == [(1, 0)]
+        x11_key(tk, "<KeyPress>", X11_SHIFT_L, KEYCODE_SHIFT)
+        assert scroll(tk, SHIFT_BIT) == [(1, 0)] * 2
+        assert sender.strokes[-1].modifiers == SHIFT
+        if version < 9:  # older Tk flips the bit, so sideways shows even now
+            assert scroll(tk, 0) == [(1, 0)] * 2
+        x11_key(tk, "<KeyRelease>", X11_SHIFT_L, KEYCODE_SHIFT, state=SHIFT_BIT)
+        assert scroll(tk, SHIFT_BIT) == [(1, 0)] * 2
+        assert scroll(tk, 0) == [(1, 0)] * 3
+
+    show_x11(script, version)
+
+
+def test_x11_shift_is_also_noticed_from_other_events(show_x11, sender):
+    """So that one missed key event cannot stop scrolling for good."""
+
+    def script(tk):
+        tk.fire("pad <Motion>", x=0, y=0, state=SHIFT_BIT)  # Shift went down unseen
+        tk.fire("pad <MouseWheel>", x=0, y=0, delta=120, state=SHIFT_BIT)
+        x11_key(tk, "<KeyPress>", state=0)  # and came up unseen
+        tk.fire("pad <MouseWheel>", x=0, y=0, delta=120, state=0)
+
+    show_x11(script, version=9.0)
+    assert wheel_and_buttons(sender.strokes) == [(1, 0)] * 2
+
+
+def test_x11_losing_focus_forgets_that_shift_was_down(show_x11, sender):
+    def script(tk):
+        x11_key(tk, "<KeyPress>", X11_SHIFT_L, KEYCODE_SHIFT)
+        tk.fire("<FocusOut>")
+        tk.fire("pad <MouseWheel>", x=0, y=0, delta=120, state=SHIFT_BIT)
+
+    show_x11(script, version=9.0)
+    assert wheel_and_buttons(sender.strokes) == []
+
+
+def test_x11_focus_is_what_tk_says(show_x11, sender):
+    def script(tk):
+        assert tk.status == "LIVE"
+        tk.foreground[0] = False
+        tk.fire("<FocusOut>")
+        assert tk.status == "PAUSED"
+        tk.fire("pad <Motion>", x=5, y=5)
+        tk.foreground[0] = True
+        tk.fire("<FocusIn>")
+        assert tk.status == "LIVE"
+
+    show_x11(script)
+    assert sender.strokes == []
+
+
+LEFT_DOWN, RIGHT_DOWN = 0x0100, 0x0400  # in an X11 event's state
+
+
+@pytest.mark.parametrize(
+    ("number", "down", "sent"),
+    [(1, LEFT_DOWN, 0x01), (2, 0x0200, 0x04), (3, RIGHT_DOWN, 0x02)],
+)
+def test_x11_a_button_up_that_went_elsewhere_is_noticed(
+    show_x11, sender, number, down, sent
+):
+    """Tk cannot ask X11 about the buttons, but each pointer event tells."""
+
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=number)
+        tk.tick()
+        tk.fire("pad <Motion>", x=5, y=5, state=down)
+        tk.tick()
+        assert sender.strokes[-1].buttons == sent
+        held = sender.strokes[-1]
+        tk.fire("pad <Motion>", x=600, y=400, state=0)  # no button-up came before it
+        let_go, moved = sender.strokes[-2:]
+        # Let go where it was held, and not after a drag to the new place.
+        assert (let_go.x, let_go.y, let_go.buttons) == (held.x, held.y, 0)
+        assert (moved.x, moved.y) != (held.x, held.y) and moved.buttons == 0
+
+    show_x11(script)
+
+
+def test_x11_a_button_event_also_tells_about_the_other_buttons(show_x11, sender):
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=1)
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=3, state=LEFT_DOWN)
+        # The right button came up somewhere else: only the left one is reported.
+        tk.fire("pad <ButtonRelease>", x=0, y=0, num=1, state=LEFT_DOWN)
+        assert sender.strokes[-1].buttons == 0x02
+        tk.tick()
+        assert sender.strokes[-1].buttons == 0
+
+    show_x11(script)
+
+
+def test_x11_a_key_can_mean_something_else_after_the_focus_was_away(show_x11, sender):
+    """Num Lock may have been changed meanwhile, and no key-up was seen."""
+    keypad_1, keypad_end, keycode, end = 0xFFB1, 0xFF9C, 87, 0x4D
+
+    def script(tk):
+        x11_key(tk, "<KeyPress>", keypad_1, keycode, state=0x0010)
+        tk.fire("<FocusOut>")
+        x11_key(tk, "<KeyPress>", keypad_end, keycode)
+
+    show_x11(script)
+    assert sender.strokes == [(0, 0x1E), (0, end)]
+
+
+def test_x11_the_end_of_a_sideways_step_does_not_count_as_shift(show_x11, sender):
+    """Older Tk flips the Shift bit on both halves of a sideways wheel step."""
+
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=4, state=SHIFT_BIT)
+        tk.fire("pad <ButtonRelease>", x=0, y=0, num=4, state=SHIFT_BIT)
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=4, state=0)
+
+    show_x11(script, version=8.6)
+    assert wheel_and_buttons(sender.strokes) == [(1, 0)]
+
+
+def test_x11_one_button_let_go_leaves_the_other_held(show_x11, sender):
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=1)
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=3, state=LEFT_DOWN)
+        tk.fire("pad <ButtonRelease>", x=0, y=0, num=3, state=LEFT_DOWN | RIGHT_DOWN)
+        tk.tick()
+        assert sender.strokes[-1].buttons == 0x01
+        tk.fire("pad <ButtonRelease>", x=0, y=0, num=1, state=LEFT_DOWN)
+        assert sender.strokes[-1].buttons == 0
+
+    show_x11(script)
+
+
+def test_x11_losing_focus_lets_go_of_a_button(show_x11, sender):
+    def script(tk):
+        tk.fire("pad <ButtonPress>", x=0, y=0, num=1)
+        tk.foreground[0] = False
+        tk.fire("<FocusOut>")
+        assert sender.strokes[-1].buttons == 0
+
+    show_x11(script)
+
+
+def test_x11_shift_let_go_after_the_focus_came_back_is_noticed(show_x11, sender):
+    def script(tk):
+        x11_key(tk, "<KeyPress>", X11_SHIFT_L, KEYCODE_SHIFT)
+        tk.fire("<FocusOut>")
+        x11_key(tk, "<KeyRelease>", X11_SHIFT_L, KEYCODE_SHIFT, state=SHIFT_BIT)
+        tk.fire("pad <MouseWheel>", x=0, y=0, delta=120, state=0)
+
+    show_x11(script, version=9.0)
+    assert wheel_and_buttons(sender.strokes) == [(1, 0)]
+
+
+def test_x11_input_methods_are_left_alone(show_x11):
+    """Turning them off makes older Tk take keypad digits for arrow keys."""
+    assert show_x11(lambda tk: None).calls == []
+
+
+def test_a_tk_that_is_not_x11_is_refused_on_linux(show_x11, sender, monkeypatch):
+    """A Tk built for Wayland may report keys differently. Nothing is assumed."""
+    monkeypatch.setattr(FakeTk, "windowing_system", "wayland")
+    tk = FakeTk(lambda tk: pytest.fail("the window must not run"))
+    monkeypatch.setitem(sys.modules, "tkinter", tk)
+    with pytest.raises(live.NoWindowError, match="wayland"):
+        live._show_window(sender, lambda: False)
+    assert tk.destroyed and tk.timers == {} and tk.calls == []
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_a_window_that_cannot_open_is_reported(monkeypatch, sender, platform):
+    monkeypatch.setattr(live.sys, "platform", platform)
+    monkeypatch.setattr(live.windows, "disable_input_methods", lambda: None)
+    monkeypatch.setattr(FakeTk, "no_display", True)
+    monkeypatch.setitem(sys.modules, "tkinter", FakeTk(None))
+    with pytest.raises(live.NoWindowError, match="no display name"):
+        live._show_window(sender, lambda: False)
+
+
+def test_live_mode_ends_cleanly_when_no_window_can_open(monkeypatch):
+    monkeypatch.setattr(live.sys, "platform", "linux")
+    monkeypatch.setattr(FakeTk, "no_display", True)
+    monkeypatch.setitem(sys.modules, "tkinter", FakeTk(None))
+    fake = FakeChip()
+    with pytest.raises(live.NoWindowError):
+        live.run_live(Ch9329(fake), lambda: False)
+    assert fake.injected == []

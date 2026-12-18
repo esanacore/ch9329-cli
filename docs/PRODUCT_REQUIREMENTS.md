@@ -53,7 +53,7 @@ computers.
 - Acceptance criteria:
   - `FR-006-AC-1`: the chosen button goes down and up.
 
-### Live mode (Windows)
+### Live mode
 
 **FR-007** `MUST` pass typing and mouse use to the other computer as it happens.
 
@@ -61,7 +61,7 @@ computers.
 - Acceptance criteria:
   - `FR-007-AC-1`: keys, clicks, drags and scrolling arrive in order while the window has focus, and nothing does without it.
 
-**FR-008** `SHOULD` offer the keys Windows keeps for itself, and type the clipboard.
+**FR-008** `SHOULD` offer the keys this computer keeps for itself, and type the clipboard.
 
 - Level: `SHOULD`
 - Acceptance criteria:
@@ -128,6 +128,12 @@ computers.
 - Level: `MUST`
 - Acceptance criteria:
   - `NFR-007-AC-1`: the whole suite runs against a simulated chip on Windows and Linux.
+
+**NFR-009** `SHOULD` run live mode on Linux as it does on Windows.
+
+- Level: `SHOULD`
+- Acceptance criteria:
+  - `NFR-009-AC-1`: what X11 reports for a key, a held key, a click and the wheel becomes the same actions as on Windows, and the same-computer check works from Linux's own device list.
 
 **NFR-008** `SHOULD` keep the protocol and key map free of input and output.
 
