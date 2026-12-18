@@ -45,7 +45,7 @@ With the virtual environment active, the same on every platform:
 | GAP-001 | Live mode with a second computer, including restart and sleep | High | FR-007, FR-008, FR-009, FR-010 | Open | `TODO.md`, Testing |
 | GAP-002 | Middle click on the real board | Low | FR-006 | Open | `TODO.md`, Testing |
 | GAP-003 | Any command on macOS, or with a board on Linux | Medium | n/a | Open | `TODO.md`, Documentation |
-| GAP-005 | The live window on a real Linux desktop: X11 and Wayland, Tk 8.6 and 9.0 | High | NFR-009 | Open | `TODO.md`, Testing |
+| GAP-005 | The live window on a real Linux desktop: X11 and Wayland, Tk 8.6 and 9.0. A guided trial passed on Fedora 45 (Wayland, Tk 9.0.4) with no board, bar the items in `TODO.md`; X11 sessions and Tk 8.6 are untried | High | NFR-009 | Open | `TODO.md`, Testing |
 | GAP-004 | `__main__.py`, two lines that start the CLI | Low | n/a | Accepted | none |
 
 ## Requirement Coverage

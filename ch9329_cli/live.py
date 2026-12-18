@@ -62,7 +62,10 @@ X11_ALT = 0x0008
 X11_SUPER = 0x0040
 
 # Shift, Ctrl, Alt, and the Windows keys. Pressed alone, they send nothing.
-MODIFIER_KEYS = {0x10, 0x11, 0x12, 0x5B, 0x5C, *range(0xA0, 0xA6)}
+# X11 can report a key that has no symbol at all. Some laptop keyboards send one
+# along with the Windows key. It is passed over in silence, like a modifier.
+VK_NONE = 0
+MODIFIER_KEYS = {VK_NONE, 0x10, 0x11, 0x12, 0x5B, 0x5C, *range(0xA0, 0xA6)}
 SHIFT_KEYS = {0x10, 0xA0, 0xA1}
 KEYPAD_DIGITS = {*range(0x60, 0x6A), 0x6E}  # and the decimal point
 
@@ -700,6 +703,8 @@ class _X11Host:
             # A character put together from several keys, which the chip cannot
             # be told to type. It has no key of its own, so it is not sent.
             return None, state
+        if event.keysym_num == 0:
+            return VK_NONE, state  # a key with no symbol: nothing to send or report
         if code in self._released:
             time, timer = self._released.pop(code)
             self._root.after_cancel(timer)

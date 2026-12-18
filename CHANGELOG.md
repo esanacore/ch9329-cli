@@ -20,9 +20,17 @@
 - A demo page, a drawn plate, requirements with traced tests, and a threat model.
 - `scripts/doctor.py` names anything missing from your setup.
 - `live` on Linux, in an X11 window (XWayland on a Wayland desktop). Written from the
-  source code of Tk and the X server, and not tried on a real Linux desktop yet.
+  source code of Tk and the X server. Tried on Fedora 45 without a board; not with one yet.
 - `scripts/try_window.py` opens the live window with no board and prints what each key
   and mouse action would send.
+- `scripts/guided_trial.py` walks through a manual trial of the live window with no
+  board. It names one action at a time, shows what would be sent as it happens, and
+  saves each Pass, Fail or Skip with the full record under `private/trials/`.
+
+### Fixed
+
+- `live` on Linux no longer says "That key is not supported" for a key that has no
+  symbol, which some laptops send along with the Windows key.
 
 ### Changed
 

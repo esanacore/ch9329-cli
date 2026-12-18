@@ -1831,6 +1831,24 @@ def test_x11_an_unknown_key_is_reported(show_x11, sender):
     assert sender.strokes == []
 
 
+def test_x11_a_key_with_no_symbol_is_passed_over_in_silence(show_x11, sender):
+    """Seen on Fedora 45: a laptop sends key code 248 around each Windows key tap."""
+    super_l = 0xFFEB
+
+    def script(tk):
+        before = tk.labels[2].options["text"]
+        x11_key(tk, "<KeyRelease>", 0, keycode=248, state=0x0010)
+        x11_key(tk, "<KeyPress>", super_l, keycode=133, state=0x0010)
+        x11_key(tk, "<KeyPress>", 0, keycode=248, state=0x0050)
+        x11_key(tk, "<KeyRelease>", 0, keycode=248, state=0x0050)
+        x11_key(tk, "<KeyRelease>", super_l, keycode=133, state=0x0050)
+        assert tk.labels[2].options["text"] == before
+        x11_key(tk, "<KeyPress>", time=5)  # an ordinary key still works
+
+    show_x11(script)
+    assert sender.strokes == [(0, A)]
+
+
 def test_x11_newer_tk_repeats_only_the_press(show_x11, sender):
     """From Tk 9.0.5 on, a held key looks the same as on Windows."""
 

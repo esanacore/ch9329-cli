@@ -35,6 +35,8 @@ python scripts/doctor.py
 ```
 
 To see the live window before any board is connected, run `python scripts/try_window.py`.
+For a full trial, `python scripts/guided_trial.py` walks through it one step at a time and
+saves the results under `private/trials/`.
 It opens no serial port, and prints what each key and mouse action would send.
 
 ## Wiring

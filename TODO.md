@@ -4,18 +4,16 @@ The living roadmap. Finished items are removed; the changelog records them.
 
 ## Testing
 
-On Linux, before any board is connected (GAP-005):
+On Linux, before any board is connected (GAP-005). Most of the trial passed on Fedora 45;
+see "The live window on Fedora" in `docs/findings.md`. Run
+`python scripts/guided_trial.py --from named` for what is left:
 
-- [ ] Run `python scripts/try_window.py` on Fedora. Type letters, digits and symbols, hold
-  a key, use Ctrl, Shift and Alt combos, click, drag and scroll. Check each printed line
-  against what you did.
-- [ ] In the same window: hold Shift and scroll, scroll sideways if the mouse can, and
-  drag out of the window before letting go. Nothing should stay "holding".
-- [ ] Open the GNOME overview and come back. Note what the window said meanwhile, and
-  whether the first key afterwards is printed.
-- [ ] Note the Tk version in full, such as 9.0.2: `python -m tkinter` shows it. Held
-  keys are reported differently from 9.0.5 on.
-- [ ] Hold the Super key and press R. It should print `Keys   win + r`.
+- [ ] F1 to F12, the arrows, Insert, Home, End, Page Up and Page Down (step `named`).
+- [ ] Open the GNOME overview and come back, and Alt+Tab away and back. Check that the
+  first key afterwards is sent once (steps `overview` and `switch`).
+- [ ] Shift + click (step `mouse-modifiers`), and Stop typing part way (step `clipboard`).
+- [ ] Look into the odd colours while the live window is resized. They settle when the
+  pointer moves.
 
 These need the board.
 
@@ -36,6 +34,8 @@ These need the board.
 - [ ] Read USB strings (command 0x0A). Read-only, but ask the owner first.
 - [ ] Other keyboard layouts, if a target needs one.
 - [ ] Media keys (command 0x03).
+- [ ] Decide whether the buttons in the live window should name the keys they send, such
+  as Ctrl+Shift+Esc for Task Manager. Their labels suit a Windows target only.
 
 ## Technical Debt
 

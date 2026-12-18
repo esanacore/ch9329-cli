@@ -8,20 +8,23 @@ interrupted work and `docs/MEMORY.md` for lasting facts before you start.
 
 - **Accomplishments**: every command built and, except middle click and live mode, seen
   working on the real board from Windows. The engineering constitution adopted. Live mode
-  is now written for Linux too, in an X11 window. Not tried there yet.
+  is now written for Linux too, in an X11 window. The tool is set up on Fedora 45, and
+  the window passed a first trial there with no board (`docs/findings.md`).
 - **Verification Run**: all tests pass on Windows and Linux, with 99% and 97% coverage.
   All constitution checks pass in strict mode.
 - **Known Blockers**: live mode needs a second computer to be tried for real. On Linux
-  the window has only run against a simulated Tk, never on a real desktop.
+  a guided trial passed bar a few items, which are in the Testing section of `TODO.md`.
+- **Not pushed**: the trial results are written in the docs but not committed. The owner
+  has not said to commit.
 - **Context Hints**: `AGENTS.md` first, then `docs/findings.md`, the Testing section of
   `TODO.md`, and [ADR 0005](adr/0005-live-mode-on-linux.md) for Linux.
 
 #### Next Steps
 
-**Human action required:** steps 2, 3, 4 and 5.
+**Human action required:** steps 2, 3, 4 and 5. Step 2 is done.
 
-1. [ ] **AUTOMATED** — The checks run on GitHub after the push; watch for a red run.
-2. [ ] **HUMAN** — Set the tool up on Fedora
+1. [x] **AUTOMATED** — The checks run on GitHub after the push; watch for a red run.
+2. [x] **HUMAN** — Set the tool up on Fedora
    - **Why a human:** it is your other computer.
    - **Procedure:**
      1. `git clone --recurse-submodules https://github.com/esanacore/ch9329-cli.git`
@@ -32,8 +35,9 @@ interrupted work and `docs/MEMORY.md` for lasting facts before you start.
 3. [ ] **HUMAN** — Try the live window on Fedora with no board
    - **Why a human:** it needs someone at the keyboard and mouse, watching the output.
    - **Procedure:**
-     1. Run `python scripts/try_window.py`. Nothing is sent anywhere.
-     2. Work through the Linux part of the Testing list in `TODO.md`.
+     1. Run `python scripts/guided_trial.py --from named`. Nothing is sent anywhere.
+     2. Do the steps named in the Linux part of the Testing list in `TODO.md`, and
+        skip the rest. They passed on 2026-12-18.
    - **Done when:** each item is ticked or has a note of what the window printed instead.
 4. [ ] **HUMAN** — Try live mode with the board in a second computer _(blocked by step 3 on Linux)_
    - **Why a human:** it needs cables moved and someone watching the other screen.

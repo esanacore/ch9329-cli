@@ -32,5 +32,6 @@ Newest first.
 
 | Date | Session | Topics |
 | --- | --- | --- |
+| 2026-12-17 | [First trial of the live window on Fedora](2026-12-17-first-trial-on-fedora.md) | Linux, Fedora, live mode, try_window, XWayland, Wayland, GNOME, Tk 9.0.4, key repeat, mouse wheel, GAP-005 |
 | 2026-12-17 | [Build the tool and adopt the constitution](2026-12-17-adopt-the-constitution.md) | constitution, submodule, CH9329, live mode, same-computer check, stuck key, demo, traceability, README |
 | 2026-12-17 | [Live mode on Linux](2026-12-17-live-mode-on-linux.md) | Linux, Fedora, live mode, X11, XWayland, Wayland, Tk, tkinter, key repeat, mouse wheel, Qt, PySide6, sysfs, dialout, try_window |

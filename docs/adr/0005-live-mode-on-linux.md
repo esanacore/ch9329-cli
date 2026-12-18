@@ -78,8 +78,10 @@ keys.
 
 ## Consequences
 
-- **None of this has run on a real Linux desktop.** `scripts/try_window.py` opens the
-  window without a board for the first trial.
+- When this was decided, none of it had run on a real Linux desktop. The first trial,
+  with `scripts/try_window.py` and no board on Fedora 45 with Tk 9.0.4, matched what is
+  written here for keys, held keys, Shift, Ctrl and Alt, clicks, drags, the wheel and
+  Super + R. See "The live window on Fedora" in `docs/findings.md`.
 - The desktop keeps its shortcuts. On GNOME that includes the Super key, Alt+Tab, Alt+F4
   and Print Screen.
 - While the GNOME overview or switcher is open, the window probably hears nothing: no

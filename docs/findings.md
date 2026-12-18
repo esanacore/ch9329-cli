@@ -3,8 +3,8 @@
 Last updated 2026-12-17. The board enumerates over USB as a CH9329 and answers
 CH9329 commands over serial. Every command works on it,
 with two gaps: `live` has not been used with a second computer yet, and middle click has
-not been tried. Everything here was done from Windows. Nothing has been run on Linux
-except the tests.
+not been tried. Everything with the board was done from Windows. On Linux the tests pass and the live
+window has been tried without a board, see "The live window on Fedora".
 
 ## What it is
 
@@ -48,7 +48,8 @@ What the photos show:
 | `mouse-move --screen` works on real hardware | Confirmed | Within 1 pixel, see "Mouse results" |
 | `mouse-click left` works on real hardware | Confirmed | Windows saw the button go down, then up 82 ms later |
 | `live` refuses when the board is in the same computer | Confirmed | Run on the real board, which was plugged into the laptop |
-| `live` works from a Linux desktop | **Untested** | Written from the source code of Tk and the X server, and run against a simulated window only. See [ADR 0005](adr/0005-live-mode-on-linux.md) |
+| The live window reads keys and the mouse on a Linux desktop | Confirmed, in part | Tried with no board on Fedora 45, see "The live window on Fedora". A few keys and the GNOME overview are still open |
+| `live` works from a Linux desktop with a board | **Untested** | Needs the board in a second computer. See [ADR 0005](adr/0005-live-mode-on-linux.md) |
 | `live` types and moves the mouse on another computer | **Untested** | Window, keys and mouse checked against a simulated chip. Needs a second computer |
 | What the board answers while the target is off, restarting or asleep | **Untested** | `live` copes with silence, rejections, and the documented USB and sleep bytes (Protocol V1.3, section 2.2.1) |
 | `info` reports Caps Lock when it is on | Documented | Section 2.2.1. Only "off" has been seen. Type clipboard in `live` relies on it |
@@ -156,3 +157,42 @@ connector did not fit.
 - Serial protocol V1.3 (Chinese), inside
   [CH9329EVT.ZIP](https://www.wch.cn/downloads/CH9329EVT_ZIP.html)
 - [kvm-serial protocol notes](https://sjmf.github.io/kvm-serial/CH9329_PROTO/)
+
+## The live window on Fedora
+
+Tried with no board, against a simulated one, on 2026-12-17 with
+`scripts/try_window.py` and on 2026-12-18 with `scripts/guided_trial.py`, which walks
+through one action at a time and records what the desktop reported, what the window
+showed and what would be sent. Fedora 45, GNOME Shell 51.1 on Wayland, so the window ran
+through XWayland 24.1.15. Python 3.15.2 with Tk 9.0.4, which is before the change in how
+held keys are reported (9.0.5). The laptop is an LG gram with a number pad.
+
+| Action | Result |
+| --- | --- |
+| The focus | LIVE with the focus and PAUSED without it. The click that brings the focus back is not sent |
+| Letters, digits and every symbol key, plain and with Shift | Each sent as the right key, then let go |
+| A key held down (J, Backspace) | About 25 presses a second, each let go, stopping when the key is let go |
+| Enter, Tab, Backspace, Esc, Space, Delete | Sent by name |
+| Ctrl+C, Ctrl+V, Ctrl+Shift+T, Alt+F, Ctrl+Alt+T, Shift+Tab | Sent with all their parts. GNOME kept none of them |
+| Caps Lock and Num Lock | One press each time, and letters stay plain |
+| The number pad | Digits, `/ * - +` and Enter with Num Lock on. With it off, 8 and 2 are sent as up and down |
+| Left, right and middle click, double click | `holding` the right button from press to release, and not after |
+| A drag, and a drag let go outside the window | `holding left` throughout, stopping at the edge, and let go when the button was released |
+| The wheel | One step at a time, up to 4 in one event when fast. Tk reports it as `MouseWheel` |
+| Scrolling sideways | Nothing sent. It arrives as `MouseWheel` with the Shift bit set, as ADR 0005 expected |
+| Shift + scroll, Ctrl + click, Ctrl + drag | The modifier goes down before the mouse action and is let go after it |
+| The Windows key with R or E | `win + r`, `win + e` |
+| The Windows key tapped alone | Nothing sent, and the window keeps the focus. The laptop also sends a key with no symbol, key code 248, around each tap. The window said "That key is not supported" for it. Fixed: such a key is passed over in silence |
+| The five buttons, and Win + next key | Each sent what its label says |
+| Type clipboard | 276 characters typed in order, with the count in the bar |
+| Resizing | No button is cut off. The owner saw odd colours while resizing, which settled when the pointer moved |
+| Alt+F4 | Closes the window, and nothing is sent for it |
+
+Still open:
+
+- F1 to F12, the arrows, Insert, Home, End, Page Up and Page Down as keys of their own.
+  On this laptop most of them are second uses of the number pad.
+- A letter typed straight after coming back with Alt+Tab, and after the GNOME overview
+  closes. One tap of the Windows key did not take the focus away, so it is not clear
+  that the overview opened.
+- Shift + click, and stopping Type clipboard part way.

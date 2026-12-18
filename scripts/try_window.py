@@ -22,6 +22,14 @@ KEY_NAMES = {code: name for name, code in NAMED_KEYS.items()} | {
     for character, (modifiers, code) in CHARACTERS.items()
     if modifiers == 0 and character.isprintable() and character != " "
 }
+KEY_NAMES |= {
+    0x54: "keypad /",
+    0x55: "keypad *",
+    0x56: "keypad -",
+    0x57: "keypad +",
+    0x58: "keypad enter",
+    0x63: "keypad .",
+} | {0x59 + n: f"keypad {(n + 1) % 10}" for n in range(10)}
 BUTTON_NAMES = {0x01: "left", 0x02: "right", 0x04: "middle"}
 
 

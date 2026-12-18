@@ -34,7 +34,7 @@ been tried on real hardware. For FR-001, Caps Lock has only been seen off. NFR-0
 | NFR-006 | MUST | Keep typed text out of the log | NFR-006-AC-1 | `test_the_log_never_holds_what_was_sent` | Verified |
 | NFR-007 | MUST | Be testable without hardware | NFR-007-AC-1 | `test_frames_match_the_vendor_document`, `test_replies_captured_from_the_real_board` | Verified |
 | NFR-008 | SHOULD | Keep the protocol and key map free of input and output | NFR-008-AC-1 | `test_modules_import_only_what_the_architecture_allows`, `test_the_pure_modules_do_no_input_or_output` | Verified |
-| NFR-009 | SHOULD | Run live mode on Linux as it does on Windows | NFR-009-AC-1 | `test_x11_keys_reach_the_same_codes_as_windows_keys`, `test_x11_keys_are_named_by_what_they_type`, `test_x11_a_held_key_repeats_only_while_the_board_keeps_up`, `test_x11_older_tk_reports_the_wheel_as_buttons`, `test_x11_a_button_up_that_went_elsewhere_is_noticed`, `test_live_on_linux_asks_linux_what_is_plugged_in`, `test_live_on_linux_refuses_when_the_device_list_is_missing`, `test_usb_ids_are_read_from_the_device_list` | In Progress (GAP-005) |
+| NFR-009 | SHOULD | Run live mode on Linux as it does on Windows | NFR-009-AC-1 | `test_x11_keys_reach_the_same_codes_as_windows_keys`, `test_x11_keys_are_named_by_what_they_type`, `test_x11_a_held_key_repeats_only_while_the_board_keeps_up`, `test_x11_a_key_with_no_symbol_is_passed_over_in_silence`, `test_x11_older_tk_reports_the_wheel_as_buttons`, `test_x11_a_button_up_that_went_elsewhere_is_noticed`, `test_live_on_linux_asks_linux_what_is_plugged_in`, `test_live_on_linux_refuses_when_the_device_list_is_missing`, `test_usb_ids_are_read_from_the_device_list` | In Progress (GAP-005) |
 
 ## Coverage Summary
 
