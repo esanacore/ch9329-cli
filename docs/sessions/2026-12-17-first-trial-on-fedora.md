@@ -57,7 +57,6 @@ said to set the tool up there and try the live window with no board.
   record showed a few things that were marked Pass but not really done, such as the
   letter after Alt+Tab. Those stay open.
 - **Not done:** the items in the Testing section of `TODO.md`. Nothing with a board.
-  Nothing is committed.
 
 ## Open Questions
 

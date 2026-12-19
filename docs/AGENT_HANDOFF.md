@@ -4,18 +4,19 @@ Where things stand after the latest session. Only the newest entry is kept;
 [sessions/](sessions/README.md) holds the history. Check `docs/SESSION_PLAN.md` for
 interrupted work and `docs/MEMORY.md` for lasting facts before you start.
 
-### Session: 2026-12-17
+### Session: 2026-12-17 to 2026-12-19
 
 - **Accomplishments**: every command built and, except middle click and live mode, seen
   working on the real board from Windows. The engineering constitution adopted. Live mode
   is now written for Linux too, in an X11 window. The tool is set up on Fedora 45, and
   the window passed a first trial there with no board (`docs/findings.md`).
-- **Verification Run**: all tests pass on Windows and Linux, with 99% and 97% coverage.
-  All constitution checks pass in strict mode.
+- **Verification Run**: on Fedora 453 tests pass and 4 are skipped as Windows only. The
+  checks on GitHub passed for `367f5d7`. The tests last ran on Windows before that
+  commit, which changed only the Linux side of `live.py` and the trial scripts.
 - **Known Blockers**: live mode needs a second computer to be tried for real. On Linux
   a guided trial passed bar a few items, which are in the Testing section of `TODO.md`.
-- **Not pushed**: the trial results are written in the docs but not committed. The owner
-  has not said to commit.
+- **Where to pick up**: step 3 below. Everything is pushed. The full record of the
+  guided trial is only on the Fedora computer, in `private/trials/`.
 - **Context Hints**: `AGENTS.md` first, then `docs/findings.md`, the Testing section of
   `TODO.md`, and [ADR 0005](adr/0005-live-mode-on-linux.md) for Linux.
 
